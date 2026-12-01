@@ -49,10 +49,14 @@
 		<string>Haujzo requires access to your location while using the app to pin pickup and drop-off points on the map, calculate freight routes, and track active deliveries.</string>
 		<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 		<string>Haujzo requires location access to provide live dispatch telemetry and real-time freight tracking between drivers and customers during active trips.</string>
+		<key>NSLocationAlwaysUsageDescription</key>
+		<string>Haujzo uses your location to track active freight deliveries and share real-time shipment updates during active trips.</string>
 		<key>NSCameraUsageDescription</key>
 		<string>Haujzo requires camera access to allow you to capture profile photos, scan waybills, inspect cargo documents, and complete KYC/KYB identity verification.</string>
 		<key>NSPhotoLibraryUsageDescription</key>
 		<string>Haujzo requires photo library access so you can upload cargo photos, waybill documents, vehicle images, and profile pictures.</string>
+		<key>NSPhotoLibraryAddUsageDescription</key>
+		<string>Haujzo saves waybill receipts and cargo photos to your photo library when requested.</string>
 		<key>NSMicrophoneUsageDescription</key>
 		<string>Haujzo requires microphone access to record voice notes in trip chat and support identity verification.</string>
 		<!-- Google Login & Deep Link Config -->
@@ -92,6 +96,7 @@
 			<string>sms</string>
 			<string>mailto</string>
 			<string>comgooglemaps</string>
+			<string>whatsapp</string>
 		</array>
 	</dict>
 </plist>
