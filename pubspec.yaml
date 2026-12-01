@@ -17,14 +17,14 @@ dependencies:
   get: ^4.6.6
   get_storage: ^2.1.1
 
-  # Firebase Suite
-  firebase_core: ^5.1.0
-  firebase_auth: ^7.0.1
-  cloud_firestore: ^7.1.0
-  firebase_database: ^13.0.1
-  firebase_storage: ^14.0.1
-  cloud_functions: ^7.0.1
-  firebase_messaging: ^17.0.1
+  # Firebase Suite (4.x BoM -> firebase-ios-sdk 12.x, compatible with google_sign_in 6.3.0 & SPM, no SafetyNet)
+  firebase_core: ^4.15.2
+  firebase_auth: ^6.7.1
+  cloud_firestore: ^6.10.2
+  firebase_database: ^12.6.1
+  firebase_storage: ^13.6.1
+  cloud_functions: ^6.5.1
+  firebase_messaging: ^16.7.1
 
   # Authentication & Social
   google_sign_in: 6.3.0
@@ -70,8 +70,8 @@ dependencies:
   webview_flutter_android: ^3.16.1
   audioplayers: ^6.6.0
   record: ^6.2.1
-  firebase_app_check: ^0.5.1
-  firebase_crashlytics: ^6.0.1
+  firebase_app_check: ^0.4.9
+  firebase_crashlytics: ^5.4.1
 
 dev_dependencies:
   flutter_test:
