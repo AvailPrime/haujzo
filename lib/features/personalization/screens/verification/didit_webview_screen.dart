@@ -1,10 +1,12 @@
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
+import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
 import '../../../../commons/widgets/appBar/appbar.dart';
 import '../../../../commons/widgets/loader/loaders.dart';
@@ -77,11 +79,26 @@ class _DiditWebViewScreenState extends State<DiditWebViewScreen> {
       });
     }
 
-    // 2. Initialize WebViewController
-    webViewController = WebViewController()
+    // 2. Initialize platform-aware WebViewController (inline media playback required for iOS WKWebView WebRTC)
+    late final PlatformWebViewControllerCreationParams creationParams;
+    if (WebViewPlatform.instance is WebKitWebViewPlatform) {
+      creationParams = WebKitWebViewControllerCreationParams(
+        allowsInlineMediaPlayback: true,
+        mediaTypesRequiringUserAction: const <PlaybackMediaTypes>{},
+      );
+    } else {
+      creationParams = const PlatformWebViewControllerCreationParams();
+    }
+
+    webViewController = WebViewController.fromPlatformCreationParams(
+      creationParams,
+      onPermissionRequest: (WebViewPermissionRequest request) {
+        debugPrint('[DIDIT WEBVIEW PERMISSION REQUESTED] Granting WebRTC Camera/Microphone access...');
+        request.grant();
+      },
+    )
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(Colors.white)
-      ..setUserAgent('Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.6261.105 Mobile Safari/537.36')
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageStarted: (String url) {
@@ -110,14 +127,14 @@ class _DiditWebViewScreenState extends State<DiditWebViewScreen> {
         ),
       );
 
-    // 3. Configure Android platform specific permission handlers for WebRTC camera stream, console logging, & file selector
+    // 3. Configure Android-specific WebView handlers (keep native Safari UA on iOS WKWebView)
     if (webViewController.platform is AndroidWebViewController) {
-      AndroidWebViewController.enableDebugging(true);
+      webViewController.setUserAgent(
+        'Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.6261.105 Mobile Safari/537.36',
+      );
+      AndroidWebViewController.enableDebugging(kDebugMode);
       final androidController = webViewController.platform as AndroidWebViewController;
-      androidController.setOnPlatformPermissionRequest((request) {
-        debugPrint('[DIDIT WEBVIEW PERMISSION REQUESTED] Granting WebRTC Camera/Microphone access...');
-        request.grant();
-      });
+      androidController.setMediaPlaybackRequiresUserGesture(false);
       androidController.setOnConsoleMessage((JavaScriptConsoleMessage consoleMessage) {
         debugPrint('[DIDIT WEBVIEW CONSOLE] [${consoleMessage.level.name}] ${consoleMessage.message}');
       });
@@ -138,8 +155,10 @@ class _DiditWebViewScreenState extends State<DiditWebViewScreen> {
     // 5. Load verification URL
     webViewController.loadRequest(Uri.parse(widget.url));
 
-    // 6. Request native Android camera & microphone permissions
-    _requestPermissions();
+    // 6. Request native Android camera & microphone permissions (iOS WKWebView prompts via onPermissionRequest)
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      _requestPermissions();
+    }
   }
 
   @override

@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:get/get.dart';
+import 'package:get_storage/get_storage.dart';
 import 'package:iconsax/iconsax.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
@@ -526,10 +527,396 @@ class _TripChatScreenState extends State<TripChatScreen>
   ];
 
   bool _isBookingChatLocked = false;
+  final GetStorage _moderationStorage = GetStorage();
+  Set<String> _blockedDriverIds = <String>{};
+  Set<String> _hiddenMessageIds = <String>{};
+
+  String get _moderationUid =>
+      FirebaseAuth.instance.currentUser?.uid ?? 'guest';
+
+  String get _blockedDriversKey => 'haujzo_blocked_chat_users_$_moderationUid';
+  String get _hiddenMessagesKey =>
+      'haujzo_hidden_chat_messages_$_moderationUid';
+
+  void _loadModerationState() {
+    final blockedRaw = _moderationStorage.read(_blockedDriversKey);
+    if (blockedRaw is List) {
+      _blockedDriverIds = blockedRaw.map((e) => e.toString()).toSet();
+    }
+    final hiddenRaw = _moderationStorage.read(_hiddenMessagesKey);
+    if (hiddenRaw is List) {
+      _hiddenMessageIds = hiddenRaw.map((e) => e.toString()).toSet();
+    }
+  }
+
+  bool _isDriverBlocked(String driverId) =>
+      driverId.isNotEmpty && _blockedDriverIds.contains(driverId);
+
+  Future<void> _setDriverBlocked(
+    String driverId,
+    String driverName,
+    bool block,
+  ) async {
+    if (driverId.isEmpty) return;
+    setState(() {
+      if (block) {
+        _blockedDriverIds.add(driverId);
+        replyingToMessage = null;
+      } else {
+        _blockedDriverIds.remove(driverId);
+      }
+    });
+    await _moderationStorage.write(
+        _blockedDriversKey, _blockedDriverIds.toList());
+    Get.snackbar(
+      block ? 'Driver Blocked' : 'Driver Unblocked',
+      block
+          ? 'Messages from $driverName are now hidden. You can unblock at any time from the top-right menu.'
+          : 'You can now view messages and chat with $driverName again.',
+      snackPosition: SnackPosition.BOTTOM,
+      backgroundColor: block ? const Color(0xFF991B1B) : Colors.green.shade800,
+      colorText: Colors.white,
+      duration: const Duration(seconds: 4),
+    );
+  }
+
+  Future<void> _hideMessageLocally(String messageId) async {
+    if (messageId.isEmpty) return;
+    setState(() {
+      _hiddenMessageIds.add(messageId);
+    });
+    await _moderationStorage.write(
+        _hiddenMessagesKey, _hiddenMessageIds.toList());
+  }
+
+  Future<void> _submitSafetyReport({
+    required BookingModel booking,
+    required String targetDriverId,
+    required String targetDriverName,
+    required String reason,
+    String? details,
+    String? messageId,
+    String? messageText,
+    bool alsoBlock = false,
+  }) async {
+    final authUser = FirebaseAuth.instance.currentUser;
+    if (messageId != null && messageId.isNotEmpty) {
+      await _hideMessageLocally(messageId);
+    }
+    if (alsoBlock && targetDriverId.isNotEmpty) {
+      await _setDriverBlocked(targetDriverId, targetDriverName, true);
+    }
+
+    final ticketCode =
+        'MOD-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+    final bookingRef =
+        booking.bookingId.isNotEmpty ? booking.bookingId : booking.id;
+    final rawSubject = messageId != null
+        ? 'Reported Chat Message: $reason'
+        : 'Reported Driver: $reason';
+    final subject = rawSubject.length > 180
+        ? rawSubject.substring(0, 180)
+        : rawSubject;
+
+    final buffer = StringBuffer()
+      ..writeln('Moderation Report Reason: $reason')
+      ..writeln('Target Driver: $targetDriverName (ID: $targetDriverId)')
+      ..writeln('Booking Ref: $bookingRef');
+    if (messageId != null && messageId.isNotEmpty) {
+      buffer.writeln('Message ID: $messageId');
+    }
+    if (messageText != null && messageText.trim().isNotEmpty) {
+      buffer.writeln('Reported Message: "${messageText.trim()}"');
+    }
+    if (details != null && details.trim().isNotEmpty) {
+      buffer.writeln('Additional Details: ${details.trim()}');
+    }
+    if (alsoBlock) {
+      buffer.writeln('Action Taken by Shipper: Driver blocked in-app.');
+    }
+    var reportBody = buffer.toString().trim();
+    if (reportBody.length > 2900) {
+      reportBody = reportBody.substring(0, 2900);
+    }
+
+    try {
+      if (authUser != null) {
+        await FirebaseFirestore.instance.collection('support_tickets').add({
+          'ticketCode': ticketCode,
+          'userId': authUser.uid,
+          'userEmail': authUser.email ?? '',
+          'category': 'Safety & Content Moderation',
+          'bookingRef': bookingRef,
+          'subject': subject,
+          'message': reportBody,
+          'status': 'open',
+          'platform': 'Haujzo Shipper',
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      }
+      Get.snackbar(
+        'Report Submitted',
+        'Ref #$ticketCode logged. Haujzo Safety & Moderation reviews all reports within 24 hours.',
+        snackPosition: SnackPosition.BOTTOM,
+        backgroundColor: Colors.green.shade800,
+        colorText: Colors.white,
+        duration: const Duration(seconds: 5),
+      );
+    } catch (_) {
+      Get.snackbar(
+        'Content Hidden Locally',
+        'The reported content has been hidden from your chat. Contact support@haujzo.com with Ref #$ticketCode for immediate escalation.',
+        snackPosition: SnackPosition.BOTTOM,
+        backgroundColor: const Color(0xFF122F51),
+        colorText: Colors.white,
+        duration: const Duration(seconds: 5),
+      );
+    }
+  }
+
+  void _showReportDialog({
+    required BookingModel booking,
+    required String driverId,
+    required String driverName,
+    String? messageId,
+    String? messageText,
+  }) {
+    final isDark = AvailHelperFunctions.isDarkMode(context);
+    const reasons = [
+      'Harassment or Abuse',
+      'Spam or Scam',
+      'Inappropriate Content',
+      'Safety Concern',
+      'Other',
+    ];
+    String selectedReason = reasons.first;
+    bool alsoBlock = false;
+    final detailsController = TextEditingController();
+
+    Get.dialog(
+      StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: isDark ? const Color(0xFF132238) : Colors.white,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Row(
+            children: [
+              const Icon(Iconsax.flag, color: Color(0xFFEF4444), size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  messageId != null ? 'Report Message' : 'Report Driver',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 16,
+                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  messageId != null
+                      ? 'Tell us why you are reporting this message. Reported messages are immediately hidden from your chat and reviewed by Haujzo Safety.'
+                      : 'Report abusive behavior or inappropriate content from $driverName to Haujzo Safety & Moderation.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: isDark ? Colors.grey.shade300 : Colors.grey.shade700,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: reasons.map((reason) {
+                    final selected = selectedReason == reason;
+                    return ChoiceChip(
+                      label: Text(
+                        reason,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: selected
+                              ? Colors.white
+                              : (isDark
+                                  ? Colors.grey.shade200
+                                  : const Color(0xFF334155)),
+                        ),
+                      ),
+                      selected: selected,
+                      selectedColor: AvailColors.primary,
+                      backgroundColor: isDark
+                          ? const Color(0xFF0E1D34)
+                          : const Color(0xFFF1F5F9),
+                      onSelected: (_) =>
+                          setDialogState(() => selectedReason = reason),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: detailsController,
+                  maxLines: 3,
+                  minLines: 2,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
+                  decoration: InputDecoration(
+                    hintText: 'Optional details for our safety team...',
+                    hintStyle: TextStyle(
+                      fontSize: 12,
+                      color: isDark ? Colors.grey.shade400 : Colors.grey,
+                    ),
+                    filled: true,
+                    fillColor: isDark
+                        ? const Color(0xFF0E1D34)
+                        : const Color(0xFFF8FAFC),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(
+                        color: isDark
+                            ? const Color(0xFF1E3A5F)
+                            : const Color(0xFFE2E8F0),
+                      ),
+                    ),
+                  ),
+                ),
+                if (driverId.isNotEmpty && !_isDriverBlocked(driverId)) ...[
+                  const SizedBox(height: 8),
+                  CheckboxListTile(
+                    value: alsoBlock,
+                    onChanged: (val) =>
+                        setDialogState(() => alsoBlock = val ?? false),
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    activeColor: const Color(0xFFEF4444),
+                    title: Text(
+                      'Also block $driverName & hide their messages',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Get.back(),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final details = detailsController.text.trim();
+                Get.back();
+                await _submitSafetyReport(
+                  booking: booking,
+                  targetDriverId: driverId,
+                  targetDriverName: driverName,
+                  reason: selectedReason,
+                  details: details,
+                  messageId: messageId,
+                  messageText: messageText,
+                  alsoBlock: alsoBlock,
+                );
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFEF4444),
+              ),
+              child: const Text(
+                'Submit Report',
+                style:
+                    TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showBlockConfirmationDialog({
+    required BookingModel booking,
+    required String driverId,
+    required String driverName,
+    required bool currentlyBlocked,
+  }) {
+    if (currentlyBlocked) {
+      _setDriverBlocked(driverId, driverName, false);
+      return;
+    }
+
+    final isDark = AvailHelperFunctions.isDarkMode(context);
+    Get.dialog(
+      AlertDialog(
+        backgroundColor: isDark ? const Color(0xFF132238) : Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            const Icon(Iconsax.slash, color: Color(0xFFEF4444), size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Block $driverName?',
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 16,
+                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          'Blocking this driver immediately hides all of their chat messages from your view and disables messaging until you unblock them. Haujzo Operations will also be notified for safety review.',
+          style: TextStyle(
+            fontSize: 13,
+            color: isDark ? Colors.grey.shade300 : Colors.grey.shade700,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Get.back(),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Get.back();
+              await _submitSafetyReport(
+                booking: booking,
+                targetDriverId: driverId,
+                targetDriverName: driverName,
+                reason: 'Driver Blocked by Shipper',
+                alsoBlock: true,
+              );
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFEF4444),
+            ),
+            child: const Text(
+              'Block Driver',
+              style:
+                  TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   void initState() {
     super.initState();
+    _loadModerationState();
     _isBookingChatLocked = !widget.booking.canChatWithDriver;
     PushNotificationService.activeChatBookingId = widget.booking.id;
     _bookingStream = FirebaseFirestore.instance
@@ -1427,7 +1814,10 @@ class _TripChatScreenState extends State<TripChatScreen>
 
   void _showOptionModal(String docId, Map<String, dynamic> data,
       String senderName, String targetSessionId, bool isMe,
-      {bool isChatLocked = false}) {
+      {bool isChatLocked = false,
+      BookingModel? booking,
+      String driverId = '',
+      String driverName = 'Assigned Driver'}) {
     final isDark = AvailHelperFunctions.isDarkMode(context);
     final status = data['status']?.toString().toLowerCase();
     final isSeen =
@@ -1439,6 +1829,11 @@ class _TripChatScreenState extends State<TripChatScreen>
     final canEdit = !isChatLocked && isMe && !isSeen && isText;
     final canDelete = !isChatLocked && isMe && !isSeen;
     final text = data['text']?.toString() ?? '';
+    final targetBooking = booking ?? widget.booking;
+    final effectiveDriverId = driverId.isNotEmpty
+        ? driverId
+        : (targetBooking.driverId ?? '');
+    final isBlocked = _isDriverBlocked(effectiveDriverId);
 
     showModalBottomSheet(
       context: context,
@@ -1458,7 +1853,7 @@ class _TripChatScreenState extends State<TripChatScreen>
                   borderRadius: BorderRadius.circular(10)),
             ),
             const SizedBox(height: 8),
-            if (!isChatLocked)
+            if (!isChatLocked && !isBlocked)
               ListTile(
                 leading:
                     const Icon(Icons.reply_rounded, color: AvailColors.primary),
@@ -1484,6 +1879,49 @@ class _TripChatScreenState extends State<TripChatScreen>
                 Clipboard.setData(ClipboardData(text: text));
               },
             ),
+            if (!isMe)
+              ListTile(
+                leading: const Icon(Iconsax.flag, color: Colors.orange),
+                title: Text('Report & Hide Message',
+                    style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                        color: isDark ? Colors.white : Colors.black87)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showReportDialog(
+                    booking: targetBooking,
+                    driverId: effectiveDriverId,
+                    driverName: driverName,
+                    messageId: docId,
+                    messageText: text,
+                  );
+                },
+              ),
+            if (!isMe && effectiveDriverId.isNotEmpty)
+              ListTile(
+                leading: Icon(
+                  isBlocked ? Iconsax.user_tick : Iconsax.slash,
+                  color: isBlocked ? const Color(0xFF10B981) : Colors.red,
+                ),
+                title: Text(
+                  isBlocked ? 'Unblock Driver' : 'Block Driver',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                    color: isBlocked ? const Color(0xFF10B981) : Colors.red,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showBlockConfirmationDialog(
+                    booking: targetBooking,
+                    driverId: effectiveDriverId,
+                    driverName: driverName,
+                    currentlyBlocked: isBlocked,
+                  );
+                },
+              ),
             if (canEdit)
               ListTile(
                 leading: const Icon(Iconsax.edit, color: Colors.orange),
@@ -1766,6 +2204,7 @@ class _TripChatScreenState extends State<TripChatScreen>
             (booking.driverName != null && booking.driverName!.isNotEmpty)
                 ? booking.driverName!
                 : 'Assigned Driver';
+        final isDriverBlocked = _isDriverBlocked(activeDriverId);
         final vehicleSubtitle =
             '${booking.vehiclePlate ?? "Fleet Unit"} • ${booking.vehicleModel ?? booking.truckType}';
 
@@ -1951,6 +2390,7 @@ class _TripChatScreenState extends State<TripChatScreen>
             ),
             actions: [
               if (!isChatLocked &&
+                  !isDriverBlocked &&
                   booking.driverPhone != null &&
                   booking.driverPhone!.isNotEmpty)
                 IconButton(
@@ -1967,7 +2407,83 @@ class _TripChatScreenState extends State<TripChatScreen>
                       .callDriver(booking.driverPhone),
                   tooltip: 'Call Driver',
                 ),
-              const SizedBox(width: 6),
+              if (activeDriverId.isNotEmpty)
+                PopupMenuButton<String>(
+                  tooltip: 'Safety & Moderation',
+                  icon: Icon(
+                    Icons.more_vert_rounded,
+                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
+                  color: isDark ? const Color(0xFF132238) : Colors.white,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14)),
+                  onSelected: (value) {
+                    if (value == 'report') {
+                      _showReportDialog(
+                        booking: booking,
+                        driverId: activeDriverId,
+                        driverName: driverName,
+                      );
+                    } else if (value == 'block') {
+                      _showBlockConfirmationDialog(
+                        booking: booking,
+                        driverId: activeDriverId,
+                        driverName: driverName,
+                        currentlyBlocked: isDriverBlocked,
+                      );
+                    }
+                  },
+                  itemBuilder: (ctx) => [
+                    PopupMenuItem<String>(
+                      value: 'report',
+                      child: Row(
+                        children: [
+                          const Icon(Iconsax.flag,
+                              size: 18, color: Colors.orange),
+                          const SizedBox(width: 10),
+                          Text(
+                            'Report Driver / Content',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: isDark
+                                  ? Colors.white
+                                  : const Color(0xFF0F172A),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem<String>(
+                      value: 'block',
+                      child: Row(
+                        children: [
+                          Icon(
+                            isDriverBlocked
+                                ? Iconsax.user_tick
+                                : Iconsax.slash,
+                            size: 18,
+                            color: isDriverBlocked
+                                ? const Color(0xFF10B981)
+                                : const Color(0xFFEF4444),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            isDriverBlocked ? 'Unblock Driver' : 'Block Driver',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: isDriverBlocked
+                                  ? const Color(0xFF10B981)
+                                  : const Color(0xFFEF4444),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              const SizedBox(width: 4),
             ],
           ),
           body: Column(
@@ -2101,7 +2617,18 @@ class _TripChatScreenState extends State<TripChatScreen>
                               color: AvailColors.primary));
                     }
 
-                    if (_cachedDocs.isEmpty) {
+                    final visibleDocs = _cachedDocs.where((doc) {
+                      if (_hiddenMessageIds.contains(doc.id)) return false;
+                      if (isDriverBlocked) {
+                        final d = doc.data();
+                        final isOwn = (d['senderId'] == currentUserId) ||
+                            (d['senderRole'] == 'shipper');
+                        if (!isOwn) return false;
+                      }
+                      return true;
+                    }).toList();
+
+                    if (visibleDocs.isEmpty) {
                       return Center(
                         child: Padding(
                           padding: const EdgeInsets.all(24),
@@ -2111,16 +2638,26 @@ class _TripChatScreenState extends State<TripChatScreen>
                               Container(
                                 padding: const EdgeInsets.all(18),
                                 decoration: BoxDecoration(
-                                  color: AvailColors.primary
+                                  color: (isDriverBlocked
+                                          ? const Color(0xFFEF4444)
+                                          : AvailColors.primary)
                                       .withValues(alpha: 0.14),
                                   shape: BoxShape.circle,
                                 ),
-                                child: const Icon(Iconsax.messages_2,
-                                    size: 36, color: AvailColors.primary),
+                                child: Icon(
+                                    isDriverBlocked
+                                        ? Iconsax.slash
+                                        : Iconsax.messages_2,
+                                    size: 36,
+                                    color: isDriverBlocked
+                                        ? const Color(0xFFEF4444)
+                                        : AvailColors.primary),
                               ),
                               const SizedBox(height: 12),
                               Text(
-                                'Direct Driver Channel',
+                                isDriverBlocked
+                                    ? 'Driver Blocked'
+                                    : 'Direct Driver Channel',
                                 style: TextStyle(
                                   fontWeight: FontWeight.w800,
                                   fontSize: 16,
@@ -2131,7 +2668,9 @@ class _TripChatScreenState extends State<TripChatScreen>
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                'Send pickup instructions, voice notes, photos, or GPS pins directly to $driverName.',
+                                isDriverBlocked
+                                    ? 'Messages from $driverName are hidden. Unblock at any time if you need to resume communication.'
+                                    : 'Send pickup instructions, voice notes, photos, or GPS pins directly to $driverName.',
                                 style: TextStyle(
                                   color: isDark
                                       ? Colors.grey.shade400
@@ -2153,9 +2692,9 @@ class _TripChatScreenState extends State<TripChatScreen>
                       controller: _scrollController,
                       padding: const EdgeInsets.symmetric(
                           horizontal: 14, vertical: 12),
-                      itemCount: _cachedDocs.length,
+                      itemCount: visibleDocs.length,
                       itemBuilder: (context, index) {
-                        final doc = _cachedDocs[index];
+                        final doc = visibleDocs[index];
                         final data = doc.data();
                         final isMe = (data['senderId'] == currentUserId) ||
                             (data['senderRole'] == 'shipper');
@@ -2176,7 +2715,7 @@ class _TripChatScreenState extends State<TripChatScreen>
                         if (index == 0) {
                           showDateHeader = true;
                         } else {
-                          final prevData = _cachedDocs[index - 1].data();
+                          final prevData = visibleDocs[index - 1].data();
                           final prevTs = prevData['timestamp'];
                           DateTime prevTime = DateTime.now();
                           if (prevTs is Timestamp) {
@@ -2227,11 +2766,11 @@ class _TripChatScreenState extends State<TripChatScreen>
                               ),
                             Dismissible(
                               key: Key(doc.id),
-                              direction: isChatLocked
+                              direction: (isChatLocked || isDriverBlocked)
                                   ? DismissDirection.none
                                   : DismissDirection.startToEnd,
                               confirmDismiss: (dir) async {
-                                if (!isChatLocked) {
+                                if (!isChatLocked && !isDriverBlocked) {
                                   _setReplyMessage(doc.id, text, senderName);
                                 }
                                 return false;
@@ -2250,7 +2789,10 @@ class _TripChatScreenState extends State<TripChatScreen>
                                     senderName,
                                     activeChatSessionId,
                                     isMe,
-                                    isChatLocked: isChatLocked),
+                                    isChatLocked: isChatLocked,
+                                    booking: booking,
+                                    driverId: activeDriverId,
+                                    driverName: driverName),
                                 child: _buildMessageBubble(doc.id, data, text,
                                     senderName, timeStr, isMe, isDark),
                               ),
@@ -2321,7 +2863,7 @@ class _TripChatScreenState extends State<TripChatScreen>
                 ),
 
               // 4. Quick Template Chips
-              if (!isChatLocked && !isRecording)
+              if (!isChatLocked && !isDriverBlocked && !isRecording)
                 Container(
                   height: 44,
                   padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -2389,8 +2931,57 @@ class _TripChatScreenState extends State<TripChatScreen>
                   ),
                 ),
 
-              // 5. Voice Recording Bar OR Chat Input Bar OR Locked Channel Banner
-              if (isChatLocked)
+              // 5. Voice Recording Bar OR Chat Input Bar OR Blocked/Locked Channel Banner
+              if (isDriverBlocked)
+                SafeArea(
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? const Color(0xFF1C1322)
+                          : const Color(0xFFFEF2F2),
+                      border: Border(
+                        top: BorderSide(
+                          color: const Color(0xFFEF4444)
+                              .withValues(alpha: 0.3),
+                        ),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Iconsax.slash,
+                            size: 18, color: Color(0xFFEF4444)),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'You blocked $driverName. Their messages are hidden.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: isDark
+                                  ? Colors.white
+                                  : const Color(0xFF7F1D1D),
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => _setDriverBlocked(
+                              activeDriverId, driverName, false),
+                          child: const Text(
+                            'Unblock',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              color: AvailColors.primary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else if (isChatLocked)
                 SafeArea(
                   child: Container(
                     width: double.infinity,

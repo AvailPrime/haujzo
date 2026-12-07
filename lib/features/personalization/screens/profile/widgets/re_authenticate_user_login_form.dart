@@ -28,9 +28,16 @@ class ReAuthLoginForm extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Text(
+                'Confirm your account credentials to permanently delete your Haujzo account. This action cannot be undone.',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: AvailSizes.spacebtwsections),
+
               ///Email
               TextFormField(
                 controller: controller.verifyEmail,
+                keyboardType: TextInputType.emailAddress,
                 validator: (value) => AvailValidator.validateEmail(value),
                 decoration: const InputDecoration(
                     prefixIcon: Icon(Iconsax.direct_right),
@@ -56,14 +63,18 @@ class ReAuthLoginForm extends StatelessWidget {
                               : Iconsax.eye))),
                 ),
               ),
-               SizedBox(height: AvailSizes.spacebtwsections),
+              const SizedBox(height: AvailSizes.spacebtwsections),
 
-              /// Sign In Button
+              /// Confirm Permanent Deletion Button
               SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.red,
+                        side: const BorderSide(color: Colors.red),
+                      ),
                       onPressed: () => controller.reAuthenticateEmailAndPasswordUser(),
-                      child: const Text('Verify'))),
+                      child: const Text('Verify & Delete Account'))),
               const SizedBox(height: AvailSizes.spacebtwitems),
             ],
           ),

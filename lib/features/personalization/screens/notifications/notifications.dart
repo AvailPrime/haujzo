@@ -339,9 +339,11 @@ class NotificationsScreen extends StatelessWidget {
       case 'payment':
       case 'booking_payment_due':
       case 'booking_paid':
+      case 'cash_payment_confirmed':
       case 'shipper_refund':
       case 'refund':
         return Iconsax.wallet_check;
+      case 'cash_payment_disputed':
       case 'driver_cancelled_booking':
         return Iconsax.warning_2;
       case 'promotion':
@@ -366,6 +368,7 @@ class NotificationsScreen extends StatelessWidget {
       case 'delivery':
       case 'pod':
       case 'booking_paid':
+      case 'cash_payment_confirmed':
       case 'shipper_refund':
       case 'refund':
         return Colors.green;
@@ -374,6 +377,7 @@ class NotificationsScreen extends StatelessWidget {
       case 'payment':
       case 'booking_payment_due':
         return Colors.orange.shade700;
+      case 'cash_payment_disputed':
       case 'driver_cancelled_booking':
         return Colors.red.shade600;
       case 'promotion':

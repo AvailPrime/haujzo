@@ -116,4 +116,22 @@ class AppRoutes {
     GetPage(name: AvailRoutes.changeUsername, page: () => const ChangeUsername()),
     GetPage(name: AvailRoutes.changePhoneNumber, page: () => const ChangePhoneNumber()),
   ];
+
+  /// Fallback route that resolves trailing-slash URLs (e.g. '/about-us/') to
+  /// their intended screen in-place without triggering a client-side redirect.
+  static GetPage get unknownRoute => GetPage(
+        name: '/not-found',
+        page: () {
+          var normalized = Uri.base.path.trim();
+          while (normalized.length > 1 && normalized.endsWith('/')) {
+            normalized = normalized.substring(0, normalized.length - 1);
+          }
+          for (final route in pages) {
+            if (route.name == normalized) {
+              return route.page();
+            }
+          }
+          return const NavigationMenu(initialIndex: 0);
+        },
+      );
 }

@@ -1,2 +1,26 @@
+# Haujzo Freight Logistics — Robots Exclusion Standard
+# https://haujzo.com
+
 User-agent: *
 Allow: /
+
+# Private authenticated & transactional app routes
+Disallow: /user-profile
+Disallow: /privacy-settings
+Disallow: /identity-verification
+Disallow: /add-address
+Disallow: /add-payment
+Disallow: /booking-details
+Disallow: /change-name
+Disallow: /change-username
+Disallow: /change-phone-number
+Disallow: /verify-email
+Disallow: /reset-password
+Disallow: /driver-dashboard
+Disallow: /driver-navigation-menu
+Disallow: /signup-success
+Disallow: /payment-success
+Disallow: /no-network
+
+# Sitemap location for Google Search Console & search engines
+Sitemap: https://haujzo.com/sitemap.xml

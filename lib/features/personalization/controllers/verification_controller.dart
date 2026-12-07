@@ -10,6 +10,7 @@ import '../../../commons/widgets/loader/loaders.dart';
 import '../../../commons/widgets/network/network_manager.dart';
 import '../../../data/repositories/user/app_user_repository.dart';
 import '../../../data/services/didit_verification_service.dart';
+import '../../../utils/constants/image_strings.dart';
 import '../../../utils/popups/full_screen_loader.dart';
 import 'package:truck_booking/features/shop/models/user_account_model.dart';
 import '../screens/verification/didit_webview_screen.dart';
@@ -213,7 +214,7 @@ class VerificationController extends GetxController {
 
       AvailFullScreenLoader.openLoadingDialog(
         'Initiating Didit ${runKyb ? "Business (KYB)" : "Individual (KYC)"} Verification...',
-        'assets/images/animations/loader-animation.json',
+        AvailImages.loadingAnimation,
       );
 
       final Map<String, dynamic> updateData = {
@@ -343,7 +344,7 @@ class VerificationController extends GetxController {
 
       AvailFullScreenLoader.openLoadingDialog(
         'Syncing Verification Status...',
-        'assets/images/animations/loader-animation.json',
+        AvailImages.loadingAnimation,
       );
 
       final uid = FirebaseAuth.instance.currentUser?.uid;
@@ -685,7 +686,7 @@ class VerificationController extends GetxController {
 
       AvailFullScreenLoader.openLoadingDialog(
         'Resetting Verification...',
-        'assets/images/animations/loader-animation.json',
+        AvailImages.loadingAnimation,
       );
 
       final isBiz = userModel.value.isBusiness;

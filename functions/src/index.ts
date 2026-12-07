@@ -30,6 +30,9 @@ if (admin.apps.length === 0) {
 setGlobalOptions({ maxInstances: 10 });
 
 function getAdmin() {
+  if (admin.apps.length === 0) {
+    admin.initializeApp();
+  }
   return {
     db: admin.firestore(),
     messaging: admin.messaging(),
@@ -301,6 +304,10 @@ async function settleBookingTripPaymentInFirestore(params: {
       paymentMethod: methodLabel,
       paymentStatus: "paid",
       paidOnline: true,
+      paidCash: false,
+      commissionAccrued: false,
+      cashCommissionWaived: FieldValue.delete(),
+      cashDisputeReason: FieldValue.delete(),
       paymentReference: reference,
       paymentChannel: channel || "paystack",
       paymentNetwork: network || "Paystack",
@@ -314,6 +321,20 @@ async function settleBookingTripPaymentInFirestore(params: {
     },
     { merge: true }
   );
+
+  // If cash commission was previously accrued (e.g. shipper paid online AFTER delivery),
+  // automatically reconcile & remove that trip's cash commission from driver's commissionOwed.
+  const ledgerDriverId = resolveLedgerDriverIdFromBooking(bookingData);
+  if (ledgerDriverId && (bookingData.commissionAccrued === true || isDelivered)) {
+    try {
+      await reconcileCashCommissionForDriver(ledgerDriverId, {
+        triggerBookingId: bookingId,
+        allowDecrease: true,
+      });
+    } catch (syncErr: any) {
+      logger.warn(`Failed to reconcile driver commission after online payment for ${bookingId}:`, syncErr?.message);
+    }
+  }
 
   // Notify assigned driver immediately so they know NOT to collect cash on delivery
   const driverId = (bookingData.driverId || "").toString().trim();
@@ -406,8 +427,12 @@ export const verifyPaystackPayment = onCall(async (request) => {
       const existingData = existingDoc.data() || {};
       const existingBookingId = (bookingId || existingData.bookingId || "").toString().trim();
       const isExistingTrip = type === "trip_payment" || existingData.type === "trip_payment" || Boolean(existingBookingId);
+      let bookingSettled = false;
 
       if (isExistingTrip && existingBookingId) {
+        if (!existingData.bookingId) {
+          await paymentRef.set({ bookingId: existingBookingId, type: "trip_payment" }, { merge: true });
+        }
         await settleBookingTripPaymentInFirestore({
           bookingId: existingBookingId,
           userId: effectiveUserId,
@@ -418,6 +443,7 @@ export const verifyPaystackPayment = onCall(async (request) => {
           network: network || existingData.network,
           channel: existingData.channel,
         });
+        bookingSettled = true;
       } else if (type === "commission_settlement" || existingData.type === "commission_settlement") {
         await settleDriverCommissionInFirestore({
           driverId: effectiveUserId,
@@ -434,6 +460,8 @@ export const verifyPaystackPayment = onCall(async (request) => {
         status: "success",
         reference,
         amount: existingData.amount || 0,
+        channel: existingData.channel || "",
+        bookingSettled,
       };
     }
 
@@ -478,6 +506,7 @@ export const verifyPaystackPayment = onCall(async (request) => {
         { merge: true }
       );
 
+      let bookingSettled = false;
       if (isTripPayment && resolvedBookingId) {
         await settleBookingTripPaymentInFirestore({
           bookingId: resolvedBookingId,
@@ -489,6 +518,7 @@ export const verifyPaystackPayment = onCall(async (request) => {
           network: resolvedNetwork,
           channel: paymentData.channel || "",
         });
+        bookingSettled = true;
       } else if (isCommission) {
         await settleDriverCommissionInFirestore({
           driverId: effectiveUserId,
@@ -506,6 +536,7 @@ export const verifyPaystackPayment = onCall(async (request) => {
         status: "success",
         ...paymentData,
         amount: normalAmount,
+        bookingSettled,
       };
     }
 
@@ -3269,3 +3300,862 @@ export const diditWebhook = onRequest({ cors: false, invoker: "public" }, async 
   // Fast 2xx response
   res.status(200).json({ status: "ok", event_id: eventId });
 });
+
+// ================= CASH PAYMENT TWO-STEP SETTLEMENT (SHIPPER -> DRIVER -> ADMIN) =================
+
+/**
+ * Resolves the financial ledger owner UID (`drivers/{uid}`) for a booking.
+ * Company driver trips (`fleet_...`) accrue to their parent fleet company (`companyId`).
+ */
+function resolveLedgerDriverIdFromBooking(bookingData: Record<string, any>): string {
+  const candidates = [
+    bookingData.companyId,
+    bookingData.driverId,
+    bookingData.driver_id,
+    bookingData.assignedDriverId,
+  ]
+    .map((v) => (v || "").toString().trim())
+    .filter((v) => v.length > 0 && !v.startsWith("fleet_"));
+  return candidates[0] || "";
+}
+
+/**
+ * Computes platform commission fee for a booking using stored fee or pricing_config fallback.
+ */
+function computeBookingCommissionSync(
+  bookingData: Record<string, any>,
+  pricingCfg: Record<string, any>
+): {
+  grossUsd: number;
+  platformFeeUsd: number;
+  commissionPercent: number;
+  driverPayoutUsd: number;
+} {
+  const grossUsd = Number(bookingData.price || bookingData.paidAmountUsd || 0);
+  const pb =
+    bookingData.priceBreakdown && typeof bookingData.priceBreakdown === "object"
+      ? bookingData.priceBreakdown
+      : {};
+
+  let platformFeeUsd = Number(
+    bookingData.platformFee ||
+      bookingData.commissionFee ||
+      pb.platformCommission ||
+      pb.platformFee ||
+      0
+  );
+  let commissionPercent = Number(
+    bookingData.platformCommissionPercent || pb.platformCommissionPercent || 0
+  );
+
+  if (platformFeeUsd <= 0 && grossUsd > 0) {
+    if (commissionPercent <= 0) {
+      const dist = Number(bookingData.distance || 0);
+      const categories = Array.isArray(pricingCfg.journeyCategories)
+        ? pricingCfg.journeyCategories
+        : [];
+      const matched = categories.find(
+        (c: any) => dist >= Number(c.minKm || 0) && dist <= Number(c.maxKm || 999999)
+      );
+      commissionPercent = Number(
+        matched?.platformCommissionPercent || pricingCfg.platformCommissionPercent || 15
+      );
+    }
+    platformFeeUsd = Number((grossUsd * (commissionPercent / 100)).toFixed(2));
+  } else if (commissionPercent <= 0 && grossUsd > 0 && platformFeeUsd > 0) {
+    commissionPercent = Number(((platformFeeUsd / grossUsd) * 100).toFixed(2));
+  }
+
+  const driverPayoutUsd = Number(Math.max(0, grossUsd - platformFeeUsd).toFixed(2));
+  return {
+    grossUsd,
+    platformFeeUsd: Number(Math.max(0, platformFeeUsd).toFixed(2)),
+    commissionPercent,
+    driverPayoutUsd,
+  };
+}
+
+/**
+ * Authoritative server-side reconciliation of a driver's (or fleet company's) cash platform fee ledger.
+ * Uses the exact accounting identity:
+ *   expectedOwed = max(0, sum(platformFee of all delivered cash trips) - totalCommissionPaid)
+ *
+ * - Idempotent: never double-charges across delivery + shipper cash report + driver cash confirmation.
+ * - Self-healing: immediately backfills missed accruals for already-delivered/confirmed cash trips.
+ * - Reversible: when `allowDecrease` is true (e.g. paid online after delivery, disputed cash, or admin reset),
+ *   cleanly removes the reversed booking's fee from `commissionOwed`.
+ */
+async function reconcileCashCommissionForDriver(
+  ledgerDriverId: string,
+  options: { triggerBookingId?: string; allowDecrease?: boolean } = {}
+): Promise<{
+  driverId: string;
+  commissionOwed: number;
+  totalCashFees: number;
+  totalCommissionPaid: number;
+  isCommissionBlocked: boolean;
+  updated: boolean;
+  cashTripsCount: number;
+}> {
+  const cleanDriverId = (ledgerDriverId || "").toString().trim();
+  if (!cleanDriverId || cleanDriverId.startsWith("fleet_")) {
+    return {
+      driverId: cleanDriverId,
+      commissionOwed: 0,
+      totalCashFees: 0,
+      totalCommissionPaid: 0,
+      isCommissionBlocked: false,
+      updated: false,
+      cashTripsCount: 0,
+    };
+  }
+
+  const { db, FieldValue } = getAdmin();
+  const [byDriverSnap, byCompanySnap, pricingDoc] = await Promise.all([
+    db.collection("bookings").where("driverId", "==", cleanDriverId).get(),
+    db.collection("bookings").where("companyId", "==", cleanDriverId).get(),
+    db.collection("app_settings").doc("pricing_config").get().catch(() => null),
+  ]);
+
+  const pricingCfg = pricingDoc?.exists ? (pricingDoc.data() || {}) : {};
+  const bookingMap = new Map<string, FirebaseFirestore.QueryDocumentSnapshot>();
+  for (const doc of byDriverSnap.docs) bookingMap.set(doc.id, doc);
+  for (const doc of byCompanySnap.docs) bookingMap.set(doc.id, doc);
+
+  let totalCashFees = 0;
+  let cashTripsCount = 0;
+  const unaccruedCashBookings: Array<{
+    ref: FirebaseFirestore.DocumentReference;
+    id: string;
+    displayId: string;
+    grossUsd: number;
+    platformFeeUsd: number;
+    commissionPercent: number;
+    driverPayoutUsd: number;
+    paymentMethod: string;
+  }> = [];
+
+  for (const [docId, docSnap] of bookingMap.entries()) {
+    const b = docSnap.data() || {};
+    if (isBookingCancelledStatus(b.status)) continue;
+    if (!isBookingCompletedStatus(b.status)) continue;
+
+    // Only attribute bookings whose financial ledger owner is cleanDriverId
+    if (resolveLedgerDriverIdFromBooking(b) !== cleanDriverId) continue;
+
+    const payStatus = (b.paymentStatus || "").toString().toLowerCase().trim();
+    const payMethod = (b.paymentMethod || "").toString().toLowerCase().trim();
+    const isPaidOnline =
+      b.paidOnline === true ||
+      payStatus === "paid" ||
+      (payMethod.includes("paystack") && Boolean((b.paymentReference || "").toString().trim()));
+    if (isPaidOnline) continue;
+
+    const isCashDisputed = payStatus === "cash_disputed";
+    if (isCashDisputed) continue;
+
+    if (b.cashCommissionWaived === true && payStatus !== "paid_cash" && b.paidCash !== true) {
+      continue;
+    }
+
+    const isPaidCash = b.paidCash === true || payStatus === "paid_cash";
+    const isCashPending = payStatus === "cash_pending_confirmation";
+    const isCashMethod =
+      payMethod.length === 0 || payMethod.includes("cash") || payMethod.includes("pod");
+
+    if (!isPaidCash && !isCashPending && !isCashMethod) continue;
+
+    const split = computeBookingCommissionSync(b, pricingCfg);
+    if (split.platformFeeUsd <= 0) continue;
+
+    totalCashFees = Number((totalCashFees + split.platformFeeUsd).toFixed(2));
+    cashTripsCount += 1;
+
+    if (b.commissionAccrued !== true || Number(b.platformFee || 0) <= 0) {
+      unaccruedCashBookings.push({
+        ref: docSnap.ref,
+        id: docId,
+        displayId: (b.bookingId || docId).toString(),
+        grossUsd: split.grossUsd,
+        platformFeeUsd: split.platformFeeUsd,
+        commissionPercent: split.commissionPercent,
+        driverPayoutUsd: split.driverPayoutUsd,
+        paymentMethod: (b.paymentMethod || "Cash on Delivery").toString(),
+      });
+    }
+  }
+
+  const driverRef = db.collection("drivers").doc(cleanDriverId);
+  const allowDecrease = options.allowDecrease === true;
+  let finalOwed = 0;
+  let finalPaid = 0;
+  let didUpdateDriver = false;
+
+  await db.runTransaction(async (tx) => {
+    const driverSnap = await tx.get(driverRef);
+    const driverData = driverSnap.exists ? (driverSnap.data() || {}) : {};
+    const currentOwed = Number(driverData.commissionOwed || 0);
+    const totalPaid = Number(driverData.totalCommissionPaid || 0);
+    const expectedOwed = Math.max(0, Number((totalCashFees - totalPaid).toFixed(2)));
+
+    finalPaid = totalPaid;
+
+    const shouldIncrease = expectedOwed > currentOwed + 0.005;
+    const shouldDecrease = allowDecrease && expectedOwed < currentOwed - 0.005;
+
+    if (shouldIncrease || shouldDecrease) {
+      finalOwed = expectedOwed;
+      didUpdateDriver = true;
+      tx.set(
+        driverRef,
+        {
+          commissionOwed: finalOwed,
+          isCommissionBlocked: finalOwed > 0.005,
+          lastCommissionSyncAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } else {
+      finalOwed = currentOwed;
+      const shouldFixBlockFlag =
+        (finalOwed > 0.005 && driverData.isCommissionBlocked !== true) ||
+        (finalOwed <= 0.005 && driverData.isCommissionBlocked === true);
+      if (shouldFixBlockFlag) {
+        didUpdateDriver = true;
+        tx.set(
+          driverRef,
+          {
+            isCommissionBlocked: finalOwed > 0.005,
+            lastCommissionSyncAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+    }
+  });
+
+  // Mark cash bookings as commissionAccrued and record deterministic accrual ledger entries
+  const nowMs = Date.now();
+  for (const item of unaccruedCashBookings) {
+    try {
+      await item.ref.set(
+        {
+          commissionAccrued: true,
+          commissionAccruedAmount: item.platformFeeUsd,
+          commissionAccruedDriverId: cleanDriverId,
+          commissionAccruedAt: FieldValue.serverTimestamp(),
+          platformFee: item.platformFeeUsd,
+          commissionFee: item.platformFeeUsd,
+          platformCommissionPercent: item.commissionPercent,
+          driverPayout: item.driverPayoutUsd,
+          driverNetPayout: item.driverPayoutUsd,
+        },
+        { merge: true }
+      );
+
+      const txRef = driverRef.collection("transactions").doc(`cash_comm_${item.id}`);
+      const txSnap = await txRef.get();
+      if (!txSnap.exists) {
+        await txRef.set(
+          {
+            id: `cash_comm_${item.id}`,
+            bookingId: item.displayId,
+            bookingDocId: item.id,
+            type: "trip_earnings",
+            paymentMethod: item.paymentMethod,
+            grossFare: item.grossUsd,
+            commissionFee: item.platformFeeUsd,
+            netPayout: item.driverPayoutUsd,
+            status: "completed",
+            timestamp: FieldValue.serverTimestamp(),
+            createdAtMs: nowMs,
+          },
+          { merge: true }
+        );
+      }
+    } catch (markErr: any) {
+      logger.warn(`Non-fatal error stamping commissionAccrued on bookings/${item.id}:`, markErr?.message);
+    }
+  }
+
+  logger.info(
+    `[COMMISSION RECONCILE] driver=${cleanDriverId} trigger=${options.triggerBookingId || "sync"} ` +
+      `cashTrips=${cashTripsCount} totalCashFees=${totalCashFees} totalPaid=${finalPaid} ` +
+      `finalOwed=${finalOwed} updated=${didUpdateDriver}`
+  );
+
+  return {
+    driverId: cleanDriverId,
+    commissionOwed: finalOwed,
+    totalCashFees,
+    totalCommissionPaid: finalPaid,
+    isCommissionBlocked: finalOwed > 0.005,
+    updated: didUpdateDriver,
+    cashTripsCount,
+  };
+}
+
+async function sendCashSettlementNotification(params: {
+  collection: "Users" | "drivers";
+  recipientId: string;
+  title: string;
+  body: string;
+  type: string;
+  bookingId: string;
+}): Promise<void> {
+  const { collection, recipientId, title, body, type, bookingId } = params;
+  const cleanId = (recipientId || "").toString().trim();
+  if (!cleanId) return;
+
+  const { db, messaging, FieldValue } = getAdmin();
+  const notifSubcollection = collection === "Users" ? "Notifications" : "notifications";
+  try {
+    await db
+      .collection(collection)
+      .doc(cleanId)
+      .collection(notifSubcollection)
+      .add({
+        title,
+        body,
+        message: body,
+        type,
+        targetId: bookingId,
+        bookingId,
+        isRead: false,
+        timestamp: FieldValue.serverTimestamp(),
+        createdAt: FieldValue.serverTimestamp(),
+      });
+  } catch (err: any) {
+    logger.warn(`Failed to store ${type} notification for ${collection}/${cleanId}:`, err?.message);
+  }
+
+  try {
+    const snap = await db.collection(collection).doc(cleanId).get();
+    const fcmToken = snap.data()?.fcmToken;
+    if (fcmToken) {
+      await messaging.send({
+        token: fcmToken,
+        notification: { title, body },
+        data: {
+          type,
+          bookingId,
+          targetId: bookingId,
+        },
+      });
+    }
+  } catch (err: any) {
+    logger.warn(`Failed to push ${type} FCM to ${collection}/${cleanId}:`, err?.message);
+  }
+}
+
+/**
+ * Shipper taps "I Paid With Cash" once cargo is Delivered/Completed.
+ * Dismisses the strict online payment banner and requests Driver confirmation.
+ * Strictly keeps paidOnline=false so platform Paystack payouts & refunds are never affected.
+ */
+export const reportCashPaymentByShipper = onCall(async (request) => {
+  try {
+    const uid = request.auth?.uid;
+    if (!uid) {
+      throw new HttpsError("unauthenticated", "Authentication required.");
+    }
+
+    const { bookingId } = request.data || {};
+    const cleanBookingId = (bookingId || "").toString().trim();
+    if (!cleanBookingId) {
+      throw new HttpsError("invalid-argument", "Booking ID is required.");
+    }
+
+    const { db, FieldValue } = getAdmin();
+    const bookingRef = db.collection("bookings").doc(cleanBookingId);
+    const bookingSnap = await bookingRef.get();
+    if (!bookingSnap.exists) {
+      throw new HttpsError("not-found", "Booking not found.");
+    }
+
+    const bookingData = bookingSnap.data() || {};
+    if ((bookingData.userId || "").toString().trim() !== uid) {
+      throw new HttpsError("permission-denied", "You can only report cash payment for your own booking.");
+    }
+
+    if (isBookingCancelledStatus(bookingData.status)) {
+      throw new HttpsError("failed-precondition", "Cancelled bookings cannot be marked as paid with cash.");
+    }
+
+    if (!isBookingCompletedStatus(bookingData.status)) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Cash payment can only be reported after the cargo has been delivered."
+      );
+    }
+
+    const isPaidOnline =
+      bookingData.paidOnline === true ||
+      (bookingData.paymentStatus || "").toString().toLowerCase().trim() === "paid";
+    if (isPaidOnline) {
+      throw new HttpsError("already-exists", "This booking is already paid online via Paystack.");
+    }
+
+    const ledgerDriverId = resolveLedgerDriverIdFromBooking(bookingData);
+    const currentPayStatus = (bookingData.paymentStatus || "").toString().toLowerCase().trim();
+    if (currentPayStatus === "paid_cash" || bookingData.paidCash === true) {
+      if (ledgerDriverId) {
+        await reconcileCashCommissionForDriver(ledgerDriverId, {
+          triggerBookingId: cleanBookingId,
+          allowDecrease: false,
+        });
+      }
+      return { success: true, paymentStatus: "paid_cash", alreadyConfirmed: true };
+    }
+
+    await bookingRef.set(
+      {
+        paymentMethod: "Cash on Delivery",
+        paymentStatus: "cash_pending_confirmation",
+        paidOnline: false,
+        paidCash: false,
+        cashCommissionWaived: FieldValue.delete(),
+        cashReportedByUserId: uid,
+        cashReportedAt: FieldValue.serverTimestamp(),
+        cashDisputeReason: FieldValue.delete(),
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    // Ensure platform fee is accrued on the driver's / fleet company's ledger right away
+    // (automatically reversed if the driver disputes cash or the shipper switches to Pay Online).
+    if (ledgerDriverId) {
+      try {
+        await reconcileCashCommissionForDriver(ledgerDriverId, {
+          triggerBookingId: cleanBookingId,
+          allowDecrease: false,
+        });
+      } catch (syncErr: any) {
+        logger.warn(`Commission reconcile failed on reportCashPaymentByShipper for ${cleanBookingId}:`, syncErr?.message);
+      }
+    }
+
+    const displayId = (bookingData.bookingId || cleanBookingId).toString();
+    const driverRecipients = Array.from(
+      new Set(
+        [
+          bookingData.driverId,
+          bookingData.driver_id,
+          bookingData.assignedDriverId,
+          bookingData.companyId,
+        ]
+          .map((v) => (v || "").toString().trim())
+          .filter((v) => v.length > 0)
+      )
+    );
+
+    for (const driverId of driverRecipients) {
+      await sendCashSettlementNotification({
+        collection: "drivers",
+        recipientId: driverId,
+        title: "Cash Payment Reported 💵",
+        body: `Shipper marked Manifest #${displayId} as Paid with Cash. Please confirm receipt in Trip Details.`,
+        type: "cash_payment_reported",
+        bookingId: cleanBookingId,
+      });
+    }
+
+    return {
+      success: true,
+      paymentStatus: "cash_pending_confirmation",
+    };
+  } catch (error: any) {
+    logger.error("REPORT CASH PAYMENT ERROR:", error?.message);
+    if (error instanceof HttpsError) throw error;
+    throw new HttpsError("internal", error?.message || "Failed to report cash payment.");
+  }
+});
+
+/**
+ * Assigned Driver (or Fleet Company) confirms cash received OR disputes a cash report.
+ * Confirming upgrades paymentStatus -> "paid_cash" (paidCash: true, paidOnline: false)
+ * and atomically reconciles the driver's / fleet company's pending platform commission fee.
+ */
+export const confirmCashPaymentByDriver = onCall(async (request) => {
+  try {
+    const uid = request.auth?.uid;
+    if (!uid) {
+      throw new HttpsError("unauthenticated", "Authentication required.");
+    }
+
+    const { bookingId, action = "confirm", reason = "" } = request.data || {};
+    const cleanBookingId = (bookingId || "").toString().trim();
+    const cleanAction = (action || "confirm").toString().toLowerCase().trim();
+    const cleanReason = (reason || "").toString().trim();
+
+    if (!cleanBookingId) {
+      throw new HttpsError("invalid-argument", "Booking ID is required.");
+    }
+    if (cleanAction !== "confirm" && cleanAction !== "dispute") {
+      throw new HttpsError("invalid-argument", "Invalid action. Expected 'confirm' or 'dispute'.");
+    }
+
+    const { db, FieldValue } = getAdmin();
+    const bookingRef = db.collection("bookings").doc(cleanBookingId);
+    const bookingSnap = await bookingRef.get();
+    if (!bookingSnap.exists) {
+      throw new HttpsError("not-found", "Booking not found.");
+    }
+
+    const bookingData = bookingSnap.data() || {};
+    const tokenClaims: any = request.auth?.token || {};
+    const tokenRole = (tokenClaims.role || "").toString().trim();
+    const tokenFleetDriverId = (tokenClaims.fleetDriverId || "").toString().trim();
+    const tokenCompanyId = (tokenClaims.companyId || "").toString().trim();
+
+    const assignedIds = [
+      bookingData.driverId,
+      bookingData.driver_id,
+      bookingData.assignedDriverId,
+      bookingData.companyId,
+    ]
+      .map((v) => (v || "").toString().trim())
+      .filter((v) => v.length > 0);
+
+    const isCompanyDriverAssigned =
+      tokenRole === "company_driver" &&
+      ((tokenFleetDriverId && (bookingData.assignedDriverId || "").toString().trim() === tokenFleetDriverId) ||
+        (tokenCompanyId && (bookingData.companyId || "").toString().trim() === tokenCompanyId));
+
+    if (!assignedIds.includes(uid) && !isCompanyDriverAssigned) {
+      throw new HttpsError("permission-denied", "Only the assigned driver or fleet company can confirm cash receipt.");
+    }
+
+    if (isBookingCancelledStatus(bookingData.status)) {
+      throw new HttpsError("failed-precondition", "Cancelled bookings cannot be settled with cash.");
+    }
+
+    if (!isBookingCompletedStatus(bookingData.status)) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Cash confirmation is only available after the cargo has been delivered."
+      );
+    }
+
+    const isPaidOnline =
+      bookingData.paidOnline === true ||
+      (bookingData.paymentStatus || "").toString().toLowerCase().trim() === "paid";
+    if (isPaidOnline) {
+      throw new HttpsError("already-exists", "This trip was already paid online via Paystack.");
+    }
+
+    const displayId = (bookingData.bookingId || cleanBookingId).toString();
+    const shipperId = (bookingData.userId || "").toString().trim();
+    const ledgerDriverId =
+      resolveLedgerDriverIdFromBooking(bookingData) ||
+      (tokenRole === "company_driver" ? tokenCompanyId : (!uid.startsWith("fleet_") ? uid : ""));
+
+    if (cleanAction === "confirm") {
+      await bookingRef.set(
+        {
+          paymentMethod: "Cash on Delivery",
+          paymentStatus: "paid_cash",
+          paidOnline: false,
+          paidCash: true,
+          paidAt: FieldValue.serverTimestamp(),
+          cashCommissionWaived: FieldValue.delete(),
+          cashConfirmedBy: "driver",
+          cashConfirmedByUid: uid,
+          cashConfirmedAt: FieldValue.serverTimestamp(),
+          cashDisputeReason: FieldValue.delete(),
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      // Accrue & reconcile platform fee on the driver's / fleet company's ledger atomically
+      let reconcileResult = null;
+      if (ledgerDriverId) {
+        reconcileResult = await reconcileCashCommissionForDriver(ledgerDriverId, {
+          triggerBookingId: cleanBookingId,
+          allowDecrease: false,
+        });
+      }
+
+      if (shipperId) {
+        await sendCashSettlementNotification({
+          collection: "Users",
+          recipientId: shipperId,
+          title: "Cash Payment Confirmed ✅",
+          body: `Driver confirmed receiving cash for Manifest #${displayId}. Your booking is now marked Paid in Cash.`,
+          type: "cash_payment_confirmed",
+          bookingId: cleanBookingId,
+        });
+      }
+
+      return {
+        success: true,
+        paymentStatus: "paid_cash",
+        commissionOwed: reconcileResult?.commissionOwed ?? 0,
+        isCommissionBlocked: reconcileResult?.isCommissionBlocked ?? false,
+      };
+    }
+
+    // Action === "dispute"
+    const resolvedReason = cleanReason || "Driver reported that cash payment was not received.";
+    await bookingRef.set(
+      {
+        paymentMethod: "Cash on Delivery",
+        paymentStatus: "cash_disputed",
+        paidOnline: false,
+        paidCash: false,
+        commissionAccrued: false,
+        cashDisputedAt: FieldValue.serverTimestamp(),
+        cashDisputedBy: uid,
+        cashDisputeReason: resolvedReason,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    // Reverse any pending cash commission accrual for this disputed trip so driver isn't unfairly blocked
+    if (ledgerDriverId) {
+      try {
+        await reconcileCashCommissionForDriver(ledgerDriverId, {
+          triggerBookingId: cleanBookingId,
+          allowDecrease: true,
+        });
+      } catch (syncErr: any) {
+        logger.warn(`Commission reconcile failed on dispute for ${cleanBookingId}:`, syncErr?.message);
+      }
+    }
+
+    if (shipperId) {
+      await sendCashSettlementNotification({
+        collection: "Users",
+        recipientId: shipperId,
+        title: "Cash Payment Disputed ⚠️",
+        body: `Driver reported cash was not received for Manifest #${displayId}. Please pay online or contact support.`,
+        type: "cash_payment_disputed",
+        bookingId: cleanBookingId,
+      });
+    }
+
+    return { success: true, paymentStatus: "cash_disputed" };
+  } catch (error: any) {
+    logger.error("CONFIRM CASH PAYMENT ERROR:", error?.message);
+    if (error instanceof HttpsError) throw error;
+    throw new HttpsError("internal", error?.message || "Failed to update cash payment confirmation.");
+  }
+});
+
+/**
+ * Admin Portal override/resolution for Cash on Delivery settlements & disputes.
+ * Never overwrites a verified Paystack online payment.
+ */
+export const adminResolveCashPayment = onCall(async (request) => {
+  try {
+    const adminUid = await assertAdminCaller(request.auth);
+    const { bookingId, action = "mark_paid_cash", note = "" } = request.data || {};
+    const cleanBookingId = (bookingId || "").toString().trim();
+    const cleanAction = (action || "mark_paid_cash").toString().toLowerCase().trim();
+    const cleanNote = (note || "").toString().trim();
+
+    if (!cleanBookingId) {
+      throw new HttpsError("invalid-argument", "Booking ID is required.");
+    }
+    if (!["mark_paid_cash", "mark_unpaid", "mark_disputed"].includes(cleanAction)) {
+      throw new HttpsError("invalid-argument", "Invalid admin cash action.");
+    }
+
+    const { db, FieldValue } = getAdmin();
+    const bookingRef = db.collection("bookings").doc(cleanBookingId);
+    const bookingSnap = await bookingRef.get();
+    if (!bookingSnap.exists) {
+      throw new HttpsError("not-found", "Booking not found.");
+    }
+
+    const bookingData = bookingSnap.data() || {};
+    const isPaidOnline =
+      bookingData.paidOnline === true ||
+      (bookingData.paymentStatus || "").toString().toLowerCase().trim() === "paid";
+    if (isPaidOnline) {
+      throw new HttpsError(
+        "failed-precondition",
+        "This booking was paid online via Paystack and cannot be modified as a cash payment."
+      );
+    }
+
+    const displayId = (bookingData.bookingId || cleanBookingId).toString();
+    const shipperId = (bookingData.userId || "").toString().trim();
+    const ledgerDriverId = resolveLedgerDriverIdFromBooking(bookingData);
+    const driverId = ledgerDriverId || (
+      bookingData.driverId ||
+      bookingData.driver_id ||
+      bookingData.assignedDriverId ||
+      bookingData.companyId ||
+      ""
+    )
+      .toString()
+      .trim();
+
+    if (cleanAction === "mark_paid_cash") {
+      await bookingRef.set(
+        {
+          paymentMethod: "Cash on Delivery",
+          paymentStatus: "paid_cash",
+          paidOnline: false,
+          paidCash: true,
+          paidAt: FieldValue.serverTimestamp(),
+          cashCommissionWaived: FieldValue.delete(),
+          cashConfirmedBy: "admin",
+          cashConfirmedByUid: adminUid,
+          cashConfirmedAt: FieldValue.serverTimestamp(),
+          cashDisputeReason: FieldValue.delete(),
+          ...(cleanNote ? { adminCashResolutionNote: cleanNote } : {}),
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      let reconcileResult = null;
+      if (ledgerDriverId) {
+        reconcileResult = await reconcileCashCommissionForDriver(ledgerDriverId, {
+          triggerBookingId: cleanBookingId,
+          allowDecrease: false,
+        });
+      }
+
+      if (shipperId) {
+        await sendCashSettlementNotification({
+          collection: "Users",
+          recipientId: shipperId,
+          title: "Cash Payment Confirmed by Admin ✅",
+          body: `Admin verified cash settlement for Manifest #${displayId}. Status is now Paid in Cash.`,
+          type: "cash_payment_confirmed",
+          bookingId: cleanBookingId,
+        });
+      }
+      if (driverId) {
+        await sendCashSettlementNotification({
+          collection: "drivers",
+          recipientId: driverId,
+          title: "Cash Settlement Verified ✅",
+          body: `Admin confirmed cash payment for Manifest #${displayId}.`,
+          type: "cash_payment_confirmed",
+          bookingId: cleanBookingId,
+        });
+      }
+      return {
+        success: true,
+        paymentStatus: "paid_cash",
+        commissionOwed: reconcileResult?.commissionOwed ?? 0,
+      };
+    }
+
+    if (cleanAction === "mark_disputed") {
+      const resolvedReason = cleanNote || "Flagged as cash dispute by Admin Operations.";
+      await bookingRef.set(
+        {
+          paymentStatus: "cash_disputed",
+          paidOnline: false,
+          paidCash: false,
+          commissionAccrued: false,
+          cashDisputedAt: FieldValue.serverTimestamp(),
+          cashDisputedBy: adminUid,
+          cashDisputeReason: resolvedReason,
+          adminCashResolutionNote: resolvedReason,
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+      if (ledgerDriverId) {
+        await reconcileCashCommissionForDriver(ledgerDriverId, {
+          triggerBookingId: cleanBookingId,
+          allowDecrease: true,
+        });
+      }
+      return { success: true, paymentStatus: "cash_disputed" };
+    }
+
+    // mark_unpaid
+    await bookingRef.set(
+      {
+        paymentStatus: "unpaid",
+        paidOnline: false,
+        paidCash: false,
+        commissionAccrued: false,
+        cashCommissionWaived: true,
+        cashConfirmedBy: FieldValue.delete(),
+        cashConfirmedByUid: FieldValue.delete(),
+        cashConfirmedAt: FieldValue.delete(),
+        cashDisputeReason: FieldValue.delete(),
+        ...(cleanNote ? { adminCashResolutionNote: cleanNote } : {}),
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    if (ledgerDriverId) {
+      await reconcileCashCommissionForDriver(ledgerDriverId, {
+        triggerBookingId: cleanBookingId,
+        allowDecrease: true,
+      });
+    }
+
+    if (shipperId) {
+      await sendCashSettlementNotification({
+        collection: "Users",
+        recipientId: shipperId,
+        title: "Payment Status Updated",
+        body: `Admin reset cash settlement for Manifest #${displayId} to Unpaid. Please complete payment.`,
+        type: "booking_payment_due",
+        bookingId: cleanBookingId,
+      });
+    }
+
+    return { success: true, paymentStatus: "unpaid" };
+  } catch (error: any) {
+    logger.error("ADMIN RESOLVE CASH PAYMENT ERROR:", error?.message);
+    if (error instanceof HttpsError) throw error;
+    throw new HttpsError("internal", error?.message || "Failed to update cash payment status.");
+  }
+});
+
+/**
+ * Self-healing reconciliation callable for Drivers & Fleet Companies.
+ * Automatically backfills any delivered/confirmed cash trips whose platform fee
+ * was not yet accrued into `drivers/{uid}.commissionOwed` (idempotent, never double-charges).
+ */
+export const syncDriverPendingCashCommissions = onCall(async (request) => {
+  try {
+    const uid = request.auth?.uid;
+    if (!uid) {
+      throw new HttpsError("unauthenticated", "Authentication required.");
+    }
+
+    const tokenClaims: any = request.auth?.token || {};
+    const tokenRole = (tokenClaims.role || "").toString().trim();
+    const tokenCompanyId = (tokenClaims.companyId || "").toString().trim();
+    const requestedDriverId = (request.data?.driverId || "").toString().trim();
+
+    let targetDriverId =
+      tokenRole === "company_driver" && tokenCompanyId ? tokenCompanyId : uid;
+
+    // Allow admins to reconcile any specific driverId
+    if (requestedDriverId && requestedDriverId !== targetDriverId) {
+      await assertAdminCaller(request.auth);
+      targetDriverId = requestedDriverId;
+    }
+
+    const result = await reconcileCashCommissionForDriver(targetDriverId, {
+      allowDecrease: false,
+    });
+
+    return {
+      success: true,
+      ...result,
+    };
+  } catch (error: any) {
+    logger.error("SYNC DRIVER CASH COMMISSIONS ERROR:", error?.message);
+    if (error instanceof HttpsError) throw error;
+    throw new HttpsError("internal", error?.message || "Failed to synchronize cash commissions.");
+  }
+});
+

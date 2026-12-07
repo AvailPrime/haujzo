@@ -157,6 +157,19 @@ class BookingRepository extends GetxController {
     }
   }
 
+  /// Report that shipper paid cash on delivery (dismisses strict online payment & notifies driver to confirm)
+  Future<Map<String, dynamic>> reportCashPayment(String bookingId) async {
+    try {
+      final callable = FirebaseFunctions.instance.httpsCallable('reportCashPaymentByShipper');
+      final res = await callable.call({'bookingId': bookingId});
+      return Map<String, dynamic>.from(res.data as Map);
+    } on FirebaseFunctionsException catch (e) {
+      throw e.message ?? 'Could not report cash payment.';
+    } catch (e) {
+      throw 'Cash payment report error: $e';
+    }
+  }
+
   /// Update booking documents
   Future<void> updateBookingDocuments(String bookingId, List<Map<String, String>> documents) async {
     try {

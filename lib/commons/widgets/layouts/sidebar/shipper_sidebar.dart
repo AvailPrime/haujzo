@@ -46,7 +46,9 @@ class ShipperSidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final dark = AvailHelperFunctions.isDarkMode(context);
     final sidebarController = SidebarController.instance;
-    final navController = NavigationController.instance;
+    final navController = Get.isRegistered<NavigationController>()
+        ? NavigationController.instance
+        : null;
     final notifController = Get.isRegistered<NotificationController>()
         ? NotificationController.instance
         : Get.put(NotificationController());
@@ -57,7 +59,7 @@ class ShipperSidebar extends StatelessWidget {
     return Obx(() {
       final isCollapsed = inDrawer ? false : sidebarController.isCollapsed.value;
       final sidebarWidth = isCollapsed ? 74.0 : 252.0;
-      final selectedIndex = navController.selectedIndex.value;
+      final selectedIndex = navController?.selectedIndex.value ?? -1;
       final unreadCount = notifController.allNotifications.where((n) => !n.isRead).length;
       final isGuest = FirebaseAuth.instance.currentUser == null;
       final user = userController.user.value;
@@ -110,7 +112,12 @@ class ShipperSidebar extends StatelessWidget {
                               if (Navigator.of(context).canPop()) {
                                 Navigator.of(context).popUntil((route) => route.isFirst);
                               }
-                              navController.selectedIndex.value = 0;
+                              if (navController != null) {
+                                navController.closeSubScreen(
+                                  syncUrl: navController.selectedIndex.value == 0,
+                                );
+                                navController.selectedIndex.value = 0;
+                              }
                               if (Get.currentRoute != AvailRoutes.navigationMenu && Get.currentRoute != '/') {
                                 Get.offAllNamed(AvailRoutes.navigationMenu);
                               }
@@ -400,7 +407,9 @@ class _SidebarMenuItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = AvailHelperFunctions.isDarkMode(context);
-    final navController = NavigationController.instance;
+    final navController = Get.isRegistered<NavigationController>()
+        ? NavigationController.instance
+        : null;
 
     Widget iconWidget = Stack(
       clipBehavior: Clip.none,
@@ -498,9 +507,13 @@ class _SidebarMenuItem extends StatelessWidget {
         if (inDrawer && (Scaffold.maybeOf(context)?.isDrawerOpen ?? false)) {
           Navigator.of(context).pop();
         }
-        navController.closeSubScreen();
-        navController.selectedIndex.value = index;
         final targetRoute = NavigationController.tabRoutes[index] ?? AvailRoutes.navigationMenu;
+        if (navController == null) {
+          Get.offAllNamed(targetRoute);
+          return;
+        }
+        navController.closeSubScreen(syncUrl: navController.selectedIndex.value == index);
+        navController.selectedIndex.value = index;
         if (Get.currentRoute != targetRoute &&
             Get.currentRoute != AvailRoutes.navigationMenu &&
             Get.currentRoute != '/') {

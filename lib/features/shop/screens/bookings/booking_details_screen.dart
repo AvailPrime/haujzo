@@ -26,6 +26,7 @@ import '../../../personalization/controllers/localization_controller.dart';
 import '../../models/booking_model.dart';
 import '../chat/trip_chat_screen.dart';
 import 'widgets/cancel_refund_dialog.dart';
+import 'widgets/cash_payment_dialog.dart';
 import '../../../../commons/widgets/layouts/app_page_layout.dart';
 import 'package:truck_booking/navigation_menu.dart';
 import '../../../../utils/helpers/helper_functions.dart';
@@ -79,7 +80,9 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
     _listenToDriverLocation();
     _loadRoute();
 
-    if (widget.openPaymentSheetOnLoad && !_currentBooking.isPaidOnline) {
+    if (widget.openPaymentSheetOnLoad &&
+        !_currentBooking.isPaymentSettled &&
+        !_currentBooking.isCashPendingConfirmation) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           TripPaymentAlertService.instance.openManualPaymentSheet(_currentBooking);
@@ -2129,7 +2132,255 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
       );
     }
 
+    // Cash Payment Confirmed (Settled via Cash on Delivery)
+    if (booking.isPaidCash) {
+      final confirmedLabel = (booking.cashConfirmedBy ?? '').toLowerCase() == 'admin'
+          ? 'Verified by Admin'
+          : 'Confirmed by Driver';
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              Colors.green.withValues(alpha: darkMode ? 0.22 : 0.12),
+              Colors.teal.withValues(alpha: darkMode ? 0.16 : 0.08),
+            ],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Colors.green.withValues(alpha: 0.45), width: 1.4),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Colors.green.withValues(alpha: 0.18),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Iconsax.money_tick, color: Colors.green, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'PAID IN CASH ✓',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.green,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Full cash trip fare ($formattedAmount) settled ($confirmedLabel). No further payment is required.',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: darkMode ? Colors.white70 : Colors.black87,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Cash Payment Reported by Shipper — strict Pay Online banner dismissed while waiting for Driver confirmation
+    if (booking.isCashPendingConfirmation) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              Colors.teal.withValues(alpha: darkMode ? 0.22 : 0.11),
+              Colors.blue.withValues(alpha: darkMode ? 0.14 : 0.06),
+            ],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Colors.teal.withValues(alpha: 0.45), width: 1.3),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.teal.withValues(alpha: 0.18),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Iconsax.clock, color: Colors.teal, size: 22),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'CASH PAYMENT REPORTED — AWAITING CONFIRMATION',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w900,
+                          color: Colors.teal,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'Online payment has been dismissed. Waiting for your driver to confirm receiving $formattedAmount in cash.',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: darkMode ? Colors.white70 : Colors.black87,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () => TripPaymentAlertService.instance.openManualPaymentSheet(booking),
+                icon: const Icon(Iconsax.card, size: 14),
+                label: const Text(
+                  'Switch to Pay Online instead',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                ),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Cash Payment Disputed by Driver
+    if (booking.isCashDisputed) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              Colors.red.withValues(alpha: darkMode ? 0.22 : 0.11),
+              Colors.orange.withValues(alpha: darkMode ? 0.14 : 0.07),
+            ],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Colors.red.withValues(alpha: 0.55), width: 1.4),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.red.withValues(alpha: 0.18),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Iconsax.warning_2, color: Colors.red, size: 22),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'CASH PAYMENT DISPUTED',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w900,
+                          color: Colors.red,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        (booking.cashDisputeReason ?? '').isNotEmpty
+                            ? booking.cashDisputeReason!
+                            : 'Driver reported that cash payment ($formattedAmount) was not received. Please pay online or contact Support.',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: darkMode ? Colors.white70 : Colors.black87,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: () => TripPaymentAlertService.instance.openManualPaymentSheet(booking),
+                    icon: const Icon(Iconsax.card, size: 16, color: Colors.white),
+                    label: Text(
+                      'PAY ONLINE ($formattedAmount)',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w900,
+                        color: Colors.white,
+                      ),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.red.shade700,
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: () => CashPaymentConfirmDialog.show(context, booking),
+                  icon: Icon(Iconsax.money_tick, size: 15, color: Colors.green.shade700),
+                  label: Text(
+                    'Paid Cash',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.green.shade700,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: Colors.green.shade700),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
     final bool isLoaded = booking.isLoadedOnTruckOrInTransit;
+    final bool isDelivered = booking.isCompleted;
     final Color accent = isLoaded ? const Color(0xFFD97706) : AvailColors.primary;
 
     return Obx(() {
@@ -2171,7 +2422,9 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                     shape: BoxShape.circle,
                   ),
                   child: Icon(
-                    isLoaded ? Iconsax.card_pos5 : Iconsax.shield_tick5,
+                    isLoaded
+                        ? Iconsax.card_pos5
+                        : (isDelivered ? Iconsax.wallet_check5 : Iconsax.shield_tick5),
                     color: accent,
                     size: 22,
                   ),
@@ -2184,7 +2437,9 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                       Text(
                         isLoaded
                             ? 'CARGO LOADED — PAYMENT REQUIRED ONLINE'
-                            : 'PAY TRIP FEE ONLINE VIA PAYSTACK',
+                            : (isDelivered
+                                ? 'CARGO DELIVERED — COMPLETE PAYMENT'
+                                : 'PAY TRIP FEE ONLINE VIA PAYSTACK'),
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w900,
@@ -2196,7 +2451,9 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                       Text(
                         isLoaded
                             ? 'Your cargo is loaded on the truck. Pay $formattedAmount ($formattedGhs) securely online now so Admin & Driver see instant confirmation.'
-                            : 'Pay $formattedAmount ($formattedGhs) securely online anytime via Mobile Money or Card.',
+                            : (isDelivered
+                                ? 'Pay $formattedAmount ($formattedGhs) securely online via Paystack, or tap "I Paid With Cash" below if you settled with the driver in cash.'
+                                : 'Pay $formattedAmount ($formattedGhs) securely online anytime via Mobile Money or Card.'),
                         style: TextStyle(
                           fontSize: 11,
                           color: darkMode ? Colors.white70 : Colors.black87,
@@ -2249,6 +2506,31 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                 ],
               ],
             ),
+            if (isDelivered) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => CashPaymentConfirmDialog.show(context, booking),
+                  icon: Icon(Iconsax.money_tick, size: 17, color: Colors.green.shade700),
+                  label: Text(
+                    'I PAID WITH CASH',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w900,
+                      color: darkMode ? Colors.green.shade300 : Colors.green.shade800,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: Colors.green.withValues(alpha: darkMode ? 0.14 : 0.08),
+                    side: BorderSide(color: Colors.green.shade600, width: 1.4),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       );

@@ -20,8 +20,9 @@
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="Book trucks, manage shipments, and track freight deliveries seamlessly with Haujzo.">
+  <meta name="robots" content="index, follow">
   <meta name="theme-color" content="#122F51">
-  <link rel="canonical" href="https://haujzo.com/">
+  <link id="canonical-link" rel="canonical" href="https://haujzo.com/">
 
   <!-- Disable caching for the entry point to ensure users always get the latest version immediately -->
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
@@ -61,6 +62,190 @@
 
   <title>Haujzo — Truck Booking &amp; Freight Logistics</title>
   <link rel="manifest" href="manifest.json">
+
+  <!-- Dynamic Per-Route SEO Metadata & Self-Referencing Canonical Updater -->
+  <script>
+    (function () {
+      var BASE_URL = 'https://haujzo.com';
+      var ROUTE_META = {
+        '/': {
+          title: 'Haujzo — Truck Booking & Freight Logistics',
+          description: 'Book commercial trucks, manage freight manifests, estimate corridor fares, and track cargo deliveries live with Haujzo.',
+          canonical: BASE_URL + '/',
+          robots: 'index, follow'
+        },
+        '/home': {
+          title: 'Haujzo — Live Freight Map & Truck Dispatch',
+          description: 'Explore live truck dispatch, pickup and dropoff routing, and real-time freight tracking on Haujzo.',
+          canonical: BASE_URL + '/',
+          robots: 'index, follow'
+        },
+        '/truck-details': {
+          title: 'Truck Details & Fleet Specifications — Haujzo',
+          description: 'Compare commercial truck classes, payload capacities, ISO container compatibility, flatbed, tipper, and refrigerated fleet specs on Haujzo.',
+          canonical: BASE_URL + '/truck-details',
+          robots: 'index, follow'
+        },
+        '/job-dispatch': {
+          title: 'Book a Truck & Cargo Job Dispatch — Haujzo',
+          description: 'Configure pickup and delivery stops, select vehicle class and cargo specs, and dispatch commercial trucks with transparent quotes on Haujzo.',
+          canonical: BASE_URL + '/job-dispatch',
+          robots: 'index, follow'
+        },
+        '/about-us': {
+          title: 'About Haujzo — Commercial Freight Logistics Platform',
+          description: 'Learn about the Haujzo freight logistics ecosystem connecting shippers, independent carriers, and operations control across road freight corridors.',
+          canonical: BASE_URL + '/about-us',
+          robots: 'index, follow'
+        },
+        '/help-support': {
+          title: 'Help & 24/7 Dispatch Support — Haujzo',
+          description: 'Get 24/7 freight dispatch support, browse FAQs, and submit shipment, demurrage, or billing inquiries to Haujzo Operations.',
+          canonical: BASE_URL + '/help-support',
+          robots: 'index, follow'
+        },
+        '/terms-of-service': {
+          title: 'Terms of Service & Shipper Agreements — Haujzo',
+          description: 'Read Haujzo Shipper Master Terms of Service covering marketplace rules, KYB verification, dynamic quotes, demurrage, and refunds.',
+          canonical: BASE_URL + '/terms-of-service.html',
+          robots: 'noindex, follow'
+        },
+        '/privacy-policy': {
+          title: 'Privacy Policy & Data Disclosures — Haujzo',
+          description: 'Review how Haujzo collects, protects, and manages shipper identity, Didit KYC/KYB, Google Maps location data, and freight records.',
+          canonical: BASE_URL + '/privacy-policy.html',
+          robots: 'noindex, follow'
+        },
+        '/sign-in': {
+          title: 'Sign In — Haujzo Shipper Portal',
+          description: 'Sign in to your Haujzo Shipper account to book trucks, track active cargo manifests, and manage freight settlements.',
+          canonical: BASE_URL + '/sign-in',
+          robots: 'index, follow'
+        },
+        '/signup': {
+          title: 'Create a Shipper Account — Haujzo',
+          description: 'Register an individual or corporate shipper account on Haujzo to dispatch commercial trucks and track freight deliveries.',
+          canonical: BASE_URL + '/signup',
+          robots: 'index, follow'
+        },
+        '/forgot-password': {
+          title: 'Forgot Password — Haujzo',
+          description: 'Reset your Haujzo Shipper Portal password securely via email verification.',
+          canonical: BASE_URL + '/forgot-password',
+          robots: 'noindex, follow'
+        },
+        '/on-boarding': {
+          title: 'Getting Started with Haujzo Freight Logistics',
+          description: 'Discover how Haujzo simplifies commercial truck booking, verified carrier matching, waybill generation, and live GPS tracking.',
+          canonical: BASE_URL + '/on-boarding',
+          robots: 'index, follow'
+        },
+        '/settings': {
+          title: 'Account, Governance & Settings — Haujzo',
+          description: 'Access Haujzo fleet specifications, display currency preferences, 24/7 support, legal policies, and shipper account controls.',
+          canonical: BASE_URL + '/settings',
+          robots: 'noindex, follow'
+        },
+        '/my-bookings': {
+          title: 'My Freight Manifests & Bookings — Haujzo',
+          description: 'View and track your pending, in-transit, and delivered cargo bookings and downloadable waybills on Haujzo.',
+          canonical: BASE_URL + '/my-bookings',
+          robots: 'noindex, follow'
+        },
+        '/payment-methods': {
+          title: 'Payment Methods & Wallets — Haujzo',
+          description: 'Manage Paystack online payments, Mobile Money refund wallets, and Cash on Delivery preferences on Haujzo.',
+          canonical: BASE_URL + '/payment-methods',
+          robots: 'noindex, follow'
+        },
+        '/user-address': {
+          title: 'Saved Addresses & Logistics Hubs — Haujzo',
+          description: 'Manage saved pickup depots, terminals, and delivery warehouses for faster truck dispatch on Haujzo.',
+          canonical: BASE_URL + '/user-address',
+          robots: 'noindex, follow'
+        },
+        '/notifications': {
+          title: 'Notifications & Dispatch Alerts — Haujzo',
+          description: 'Stay updated on driver assignments, terminal arrivals, proof of delivery, and payment confirmations on Haujzo.',
+          canonical: BASE_URL + '/notifications',
+          robots: 'noindex, follow'
+        }
+      };
+
+      var NOINDEX_ROUTES = {
+        '/user-profile': true,
+        '/privacy-settings': true,
+        '/identity-verification': true,
+        '/add-address': true,
+        '/add-payment': true,
+        '/booking-details': true,
+        '/change-name': true,
+        '/change-username': true,
+        '/change-phone-number': true,
+        '/verify-email': true,
+        '/reset-password': true,
+        '/no-network': true,
+        '/driver-dashboard': true,
+        '/driver-navigation-menu': true,
+        '/signup-success': true,
+        '/payment-success': true
+      };
+
+      function normalizePath(raw) {
+        var path = (raw || '/').split('?')[0].split('#')[0].trim();
+        if (!path || path === '/') return '/';
+        while (path.length > 1 && path.charAt(path.length - 1) === '/') {
+          path = path.slice(0, -1);
+        }
+        return path;
+      }
+
+      function setMeta(selector, attr, value) {
+        var el = document.querySelector(selector);
+        if (el) el.setAttribute(attr, value);
+      }
+
+      function applyRouteMeta() {
+        var path = normalizePath(window.location.pathname);
+        var meta = ROUTE_META[path];
+        if (!meta) {
+          var isNoIndex = !!NOINDEX_ROUTES[path];
+          meta = {
+            title: 'Haujzo — Truck Booking & Freight Logistics',
+            description: 'Book trucks, manage shipments, and track freight deliveries seamlessly with Haujzo.',
+            canonical: BASE_URL + (path === '/' ? '/' : path),
+            robots: isNoIndex ? 'noindex, nofollow' : 'index, follow'
+          };
+        }
+
+        document.title = meta.title;
+        setMeta('link#canonical-link', 'href', meta.canonical);
+        setMeta('meta[name="description"]', 'content', meta.description);
+        setMeta('meta[name="robots"]', 'content', meta.robots);
+        setMeta('meta[property="og:title"]', 'content', meta.title);
+        setMeta('meta[property="og:description"]', 'content', meta.description);
+        setMeta('meta[property="og:url"]', 'content', meta.canonical);
+        setMeta('meta[name="twitter:title"]', 'content', meta.title);
+        setMeta('meta[name="twitter:description"]', 'content', meta.description);
+      }
+
+      applyRouteMeta();
+
+      var origPushState = history.pushState;
+      var origReplaceState = history.replaceState;
+      history.pushState = function () {
+        var result = origPushState.apply(this, arguments);
+        applyRouteMeta();
+        return result;
+      };
+      history.replaceState = function () {
+        var result = origReplaceState.apply(this, arguments);
+        applyRouteMeta();
+        return result;
+      };
+      window.addEventListener('popstate', applyRouteMeta);
+    })();
+  </script>
 
   <!-- Google Sign-In Web Client ID -->
   <meta name="google-signin-client_id" content="674897217546-29ovlhe4snqhllt8t8qccgh6e6clfpbn.apps.googleusercontent.com">
@@ -169,6 +354,28 @@
       </div>
     </div>
   </div>
+
+  <noscript>
+    <main style="max-width:860px;margin:40px auto;padding:24px;font-family:sans-serif;color:#1E293B;">
+      <h1>Haujzo — Truck Booking &amp; Freight Logistics</h1>
+      <p>Book commercial trucks, inspect fleet specifications, manage freight manifests, and track cargo deliveries seamlessly with Haujzo.</p>
+      <nav aria-label="Haujzo Pages">
+        <ul>
+          <li><a href="/">Live Map &amp; Truck Booking</a></li>
+          <li><a href="/truck-details">Truck Details &amp; Fleet Specifications</a></li>
+          <li><a href="/job-dispatch">Cargo Job Dispatch</a></li>
+          <li><a href="/about-us">About Haujzo</a></li>
+          <li><a href="/help-support">Help &amp; 24/7 Dispatch Support</a></li>
+          <li><a href="/on-boarding">Getting Started with Haujzo</a></li>
+          <li><a href="/signup">Create Shipper Account</a></li>
+          <li><a href="/sign-in">Sign In</a></li>
+          <li><a href="/terms-of-service.html">Terms of Service</a></li>
+          <li><a href="/privacy-policy.html">Privacy Policy</a></li>
+          <li><a href="/delete-account.html">Account &amp; Data Deletion</a></li>
+        </ul>
+      </nav>
+    </main>
+  </noscript>
 
   <script>
     // Hide the HTML splash once Flutter paints its first frame

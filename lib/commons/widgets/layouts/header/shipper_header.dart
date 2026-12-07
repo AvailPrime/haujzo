@@ -152,7 +152,9 @@ class ShipperHeader extends StatelessWidget {
         ? NotificationController.instance
         : Get.put(NotificationController());
     final locController = LocalizationController.instance;
-    final navController = NavigationController.instance;
+    final navController = Get.isRegistered<NavigationController>()
+        ? NavigationController.instance
+        : null;
     final isGuest = FirebaseAuth.instance.currentUser == null;
 
     return Container(
@@ -273,9 +275,16 @@ class ShipperHeader extends StatelessWidget {
                     color: dark ? Colors.white70 : AvailColors.darkgrey,
                   ),
                   onPressed: () {
+                    if (navController == null) {
+                      Get.offAllNamed(AvailRoutes.notifications);
+                      return;
+                    }
                     if (Navigator.of(context).canPop()) {
                       Navigator.of(context).popUntil((route) => route.isFirst);
                     }
+                    navController.closeSubScreen(
+                      syncUrl: navController.selectedIndex.value == 5,
+                    );
                     navController.selectedIndex.value = 5;
                     if (Get.currentRoute != AvailRoutes.notifications &&
                         Get.currentRoute != AvailRoutes.navigationMenu &&
@@ -446,9 +455,16 @@ class ShipperHeader extends StatelessWidget {
                     }
                     break;
                   case 'settings':
+                    if (navController == null) {
+                      Get.offAllNamed(AvailRoutes.settings);
+                      break;
+                    }
                     if (Navigator.of(context).canPop()) {
                       Navigator.of(context).popUntil((route) => route.isFirst);
                     }
+                    navController.closeSubScreen(
+                      syncUrl: navController.selectedIndex.value == 6,
+                    );
                     navController.selectedIndex.value = 6;
                     if (Get.currentRoute != AvailRoutes.settings &&
                         Get.currentRoute != AvailRoutes.navigationMenu &&

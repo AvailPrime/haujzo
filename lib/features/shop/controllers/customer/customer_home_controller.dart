@@ -24,6 +24,7 @@ import 'package:truck_booking/navigation_menu.dart';
 import 'package:truck_booking/routes/routes.dart';
 import 'package:truck_booking/utils/constants/api_constants.dart';
 import 'package:truck_booking/utils/constants/colors.dart';
+import 'package:truck_booking/utils/constants/image_strings.dart';
 import 'package:truck_booking/utils/popups/full_screen_loader.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:truck_booking/features/authentication/models/driver_model.dart';
@@ -3738,7 +3739,7 @@ Haujzo Logistics & Freight Dispatch
         return;
       }
 
-      AvailFullScreenLoader.openLoadingDialog('Processing your booking & uploading files...', 'assets/images/animations/loader-animation.json');
+      AvailFullScreenLoader.openLoadingDialog('Processing your booking & uploading files...', AvailImages.loadingAnimation);
 
       if (!bookingFormKey.currentState!.validate()) {
         debugPrint('[BOOKING DEBUG] ❌ Blocked at Step 1b: bookingFormKey.currentState!.validate() returned false');
@@ -3878,6 +3879,12 @@ Haujzo Logistics & Freight Dispatch
           'lat': sLat ?? 0.0,
           'lng': sLng ?? 0.0,
         });
+      }
+
+      // Ensure platformFee & driverTotalPayout are always freshly calculated before persisting
+      final parsedDistanceKm = double.tryParse(estimatedDistance.value.replaceAll(' km', '')) ?? 0.0;
+      if (platformFee.value <= 0 && calculatedPrice.value > 0) {
+        calculatePrice(parsedDistanceKm);
       }
 
       final booking = BookingModel(

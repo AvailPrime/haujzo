@@ -13,6 +13,7 @@ import '../../../../personalization/controllers/payment_controller.dart';
 import '../../../../personalization/controllers/user_controller.dart';
 import '../../../controllers/customer/trip_payment_controller.dart';
 import '../../../models/booking_model.dart';
+import 'cash_payment_dialog.dart';
 
 Future<void> showTripPaymentBottomSheet({
   required BookingModel booking,
@@ -410,6 +411,38 @@ class _TripPaymentBottomSheetState extends State<TripPaymentBottomSheet> {
                 ),
               ),
             ),
+
+            if (widget.booking.isCompleted &&
+                !widget.booking.isPaidOnline &&
+                !widget.booking.isPaidCash) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    final confirmed = await CashPaymentConfirmDialog.show(context, widget.booking);
+                    if (confirmed && mounted) {
+                      Get.back();
+                    }
+                  },
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: Colors.green.withValues(alpha: darkMode ? 0.14 : 0.08),
+                    side: BorderSide(color: Colors.green.shade600, width: 1.5),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  icon: Icon(Iconsax.money_tick, size: 18, color: Colors.green.shade700),
+                  label: Text(
+                    'I Paid Driver With Cash',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12.5,
+                      color: darkMode ? Colors.green.shade300 : Colors.green.shade800,
+                    ),
+                  ),
+                ),
+              ),
+            ],
 
             const SizedBox(height: 8),
 

@@ -324,7 +324,7 @@ class TripPaymentController extends GetxController with WidgetsBindingObserver {
       final response = await paystackRepository.initializeTransaction(
         email: email,
         amount: ghsAmount,
-        callbackUrl: 'https://availprime.com/paystack-redirect',
+        callbackUrl: 'https://haujzo.com/paystack-redirect',
         metadata: {
           'type': 'trip_payment',
           'bookingId': booking.id,
@@ -602,24 +602,30 @@ class TripPaymentController extends GetxController with WidgetsBindingObserver {
 
       await _storage.write('processed_trip_pay_$reference', true);
 
-      // Client-side idempotent mirror in case Cloud Function ran an older deployment
-      if (bookingId.isNotEmpty) {
-        final channel = (data['channel'] ?? 'paystack').toString();
-        final methodLabel = channel.toLowerCase() == 'card' ? 'Paystack Card (Online)' : 'Paystack (Online)';
-        await _db.collection('bookings').doc(bookingId).set({
-          'paymentMethod': methodLabel,
-          'paymentStatus': 'paid',
-          'paidOnline': true,
-          'paymentReference': reference,
-          'paymentChannel': channel,
-          'paymentNetwork': network,
-          'paymentPhone': phone,
-          'paidAmountGhs': (data['amount'] as num?)?.toDouble() ?? ghsAmount,
-          if (usdAmount > 0) 'paidAmountUsd': usdAmount,
-          'paidByUserId': userId,
-          'paidAt': FieldValue.serverTimestamp(),
-          'updatedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
+      // The verifyPaystackPayment Cloud Function already settles bookings/{bookingId}
+      // via Admin SDK. Only run the client-side idempotent mirror as a non-fatal fallback
+      // if the server response did not explicitly confirm bookingSettled == true.
+      if (bookingId.isNotEmpty && data['bookingSettled'] != true) {
+        try {
+          final channel = (data['channel'] ?? 'paystack').toString();
+          final methodLabel = channel.toLowerCase() == 'card' ? 'Paystack Card (Online)' : 'Paystack (Online)';
+          await _db.collection('bookings').doc(bookingId).set({
+            'paymentMethod': methodLabel,
+            'paymentStatus': 'paid',
+            'paidOnline': true,
+            'paymentReference': reference,
+            'paymentChannel': channel,
+            'paymentNetwork': network,
+            'paymentPhone': phone,
+            'paidAmountGhs': (data['amount'] as num?)?.toDouble() ?? ghsAmount,
+            if (usdAmount > 0) 'paidAmountUsd': usdAmount,
+            'paidByUserId': userId,
+            'paidAt': FieldValue.serverTimestamp(),
+            'updatedAt': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+        } catch (mirrorErr) {
+          debugPrint('⚠️ [TRIP PAYSTACK] Client-side booking mirror skipped (server already verified payment): $mirrorErr');
+        }
       }
 
       _clearPersistentPaymentData();

@@ -1,6 +1,7 @@
 import 'dart:async';
 import '../../../routes/routes.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
@@ -20,7 +21,8 @@ class NetworkManager extends GetxController {
   @override
   void onReady() {
     super.onReady();
-    // Check initial connectivity
+    if (kIsWeb) return;
+    // Check initial connectivity on native platforms
     isConnected().then((connected) {
       if (!connected) {
         _updateConnectionStatus([ConnectivityResult.none]);
@@ -30,6 +32,7 @@ class NetworkManager extends GetxController {
 
   Future<void> _updateConnectionStatus(List<ConnectivityResult> results) async {
     _connectionStatus.assignAll(results);
+    if (kIsWeb) return;
 
     if (_connectionStatus.contains(ConnectivityResult.none)) {
       if (Get.currentRoute != AvailRoutes.noNetwork) {
@@ -45,12 +48,15 @@ class NetworkManager extends GetxController {
   Future<bool> isConnected() async {
     try {
       final results = await _connectivity.checkConnectivity();
-      if (results.isEmpty || results.contains(ConnectivityResult.none)) {
+      if (results.isEmpty) {
+        return kIsWeb;
+      }
+      if (results.contains(ConnectivityResult.none)) {
         return false;
       }
       return true;
     } on PlatformException catch (_) {
-      return false;
+      return kIsWeb;
     }
   }
 

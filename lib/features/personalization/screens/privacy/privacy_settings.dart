@@ -1,6 +1,9 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:get/get.dart';
 import 'package:iconsax/iconsax.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -37,11 +40,53 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
     _checkDevicePermissions();
   }
 
+  PermissionStatus _mapLocationPermission(LocationPermission perm) {
+    switch (perm) {
+      case LocationPermission.always:
+      case LocationPermission.whileInUse:
+        return PermissionStatus.granted;
+      case LocationPermission.deniedForever:
+        return PermissionStatus.permanentlyDenied;
+      case LocationPermission.denied:
+      case LocationPermission.unableToDetermine:
+        return PermissionStatus.denied;
+    }
+  }
+
+  PermissionStatus _mapNotificationPermission(AuthorizationStatus authStatus) {
+    switch (authStatus) {
+      case AuthorizationStatus.authorized:
+      case AuthorizationStatus.provisional:
+        return PermissionStatus.granted;
+      case AuthorizationStatus.denied:
+      case AuthorizationStatus.deniedPermanently:
+        return PermissionStatus.permanentlyDenied;
+      case AuthorizationStatus.notDetermined:
+        return PermissionStatus.denied;
+    }
+  }
+
   Future<void> _checkDevicePermissions() async {
     setState(() => _isLoadingPermissions = true);
-    final loc = await Permission.location.status;
-    final cam = await Permission.camera.status;
-    final notif = await Permission.notification.status;
+    PermissionStatus loc = PermissionStatus.denied;
+    PermissionStatus cam = PermissionStatus.denied;
+    PermissionStatus notif = PermissionStatus.denied;
+
+    try {
+      final geoPerm = await Geolocator.checkPermission();
+      loc = _mapLocationPermission(geoPerm);
+    } catch (_) {}
+
+    try {
+      final settings = await FirebaseMessaging.instance.getNotificationSettings();
+      notif = _mapNotificationPermission(settings.authorizationStatus);
+    } catch (_) {}
+
+    if (!kIsWeb) {
+      try {
+        cam = await Permission.camera.status;
+      } catch (_) {}
+    }
 
     if (mounted) {
       setState(() {
@@ -53,9 +98,45 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
     }
   }
 
-  Future<void> _requestOrOpenSettings(Permission permission) async {
-    final status = await permission.request();
-    if (status.isPermanentlyDenied) {
+  Future<void> _requestLocationPermission() async {
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.deniedForever && !kIsWeb) {
+        await openAppSettings();
+      }
+    } catch (_) {}
+    await _checkDevicePermissions();
+  }
+
+  Future<void> _requestNotificationPermission() async {
+    try {
+      final settings = await FirebaseMessaging.instance.requestPermission(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+      if ((settings.authorizationStatus == AuthorizationStatus.denied ||
+              settings.authorizationStatus ==
+                  AuthorizationStatus.deniedPermanently) &&
+          !kIsWeb) {
+        await openAppSettings();
+      }
+    } catch (_) {}
+    await _checkDevicePermissions();
+  }
+
+  Future<void> _requestCameraPermission() async {
+    if (kIsWeb) return;
+    try {
+      final status = await Permission.camera.request();
+      if (status.isPermanentlyDenied ||
+          (defaultTargetPlatform == TargetPlatform.iOS && !status.isGranted)) {
+        await openAppSettings();
+      }
+    } catch (_) {
       await openAppSettings();
     }
     await _checkDevicePermissions();
@@ -130,7 +211,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                   title: 'Location & Telematics',
                   subtitle: 'Required for accurate pickup/dropoff pinning and live driver route tracking',
                   status: _locationStatus,
-                  onTap: () => _requestOrOpenSettings(Permission.location),
+                  onTap: _requestLocationPermission,
                   dark: dark,
                   titleColor: titleColor,
                   bodyColor: bodyColor,
@@ -142,7 +223,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                   title: 'Camera & Document Capture',
                   subtitle: 'Used for Didit KYC/KYB biometric scans and waybill/cargo invoice uploads',
                   status: _cameraStatus,
-                  onTap: () => _requestOrOpenSettings(Permission.camera),
+                  onTap: _requestCameraPermission,
                   dark: dark,
                   titleColor: titleColor,
                   bodyColor: bodyColor,
@@ -154,7 +235,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                   title: 'Push Notifications',
                   subtitle: 'Real-time dispatch alerts, driver arrivals, and payment confirmations',
                   status: _notificationStatus,
-                  onTap: () => _requestOrOpenSettings(Permission.notification),
+                  onTap: _requestNotificationPermission,
                   dark: dark,
                   titleColor: titleColor,
                   bodyColor: bodyColor,

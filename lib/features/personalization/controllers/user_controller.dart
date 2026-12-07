@@ -243,6 +243,8 @@ class UserController extends GetxController {
         AvailFullScreenLoader.stopLoading();
         Get.offAllNamed(AvailRoutes.signIn);
       } else if (providers.contains('password')) {
+        verifyEmail.text = auth.authUser?.email ?? user.value.email;
+        verifyPassword.clear();
         AvailFullScreenLoader.stopLoading();
         Get.to(
           () => const ReAuthLoginForm(),
@@ -266,7 +268,7 @@ class UserController extends GetxController {
     try {
       AvailFullScreenLoader.openLoadingDialog(
         'Processing...',
-        'Images.deleteAnimation',
+        AvailImages.loadingAnimation,
       );
       // Check Internet
       if (!(await NetworkManager.instance.isConnected())) {
@@ -286,10 +288,18 @@ class UserController extends GetxController {
           );
       await AuthenticationRepository.instance.deleteAccount();
 
+      verifyEmail.clear();
+      verifyPassword.clear();
       AvailFullScreenLoader.stopLoading();
+      AvailLoaders.successSnackBar(
+        title: 'Account Deleted',
+        message: 'Your Haujzo account has been permanently deleted.',
+      );
       Get.offAllNamed(AvailRoutes.signIn);
     } catch (e) {
-      AvailFullScreenLoader.stopLoading();
+      if (AvailFullScreenLoader.isLoading()) {
+        AvailFullScreenLoader.stopLoading();
+      }
       AvailLoaders.warningSnackBar(title: 'Oh Snap!', message: e.toString());
     }
   }

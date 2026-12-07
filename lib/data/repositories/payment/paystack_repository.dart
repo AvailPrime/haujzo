@@ -64,7 +64,7 @@ class PaystackRepository extends GetxController {
       final response = await callable.call({
         'email': email,
         'amount': amount,
-        'callback_url': callbackUrl ?? 'https://availprime.com/paystack-redirect',
+        'callback_url': callbackUrl ?? 'https://haujzo.com/paystack-redirect',
         if (metadata != null) 'metadata': metadata,
       });
 

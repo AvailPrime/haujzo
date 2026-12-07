@@ -51,8 +51,13 @@ service cloud.firestore {
     //   Written by Cloud Functions (Admin SDK) for shipper refunds; read-only for owner & admin.
     //
     // Collection: drivers/{driverId}
-    //   Strictly owner-only + admin-only read (contains PII, IDs, commission balances).
     //   Subcollections: trucks, fleet_drivers, notifications, payment_methods, transactions, cancelled_trips
+    //   - fleet_drivers fields: id, companyId, fullName, phoneNumber, licenseNumber, licenseClass,
+    //     status ('available'|'on_trip'|'off_duty'), pin (4..8), pinHash (optional scrypt hash),
+    //     profilePicture (optional URL or empty), assignedTruckId, assignedTruckPlate,
+    //     currentBookingId, rating, completedTrips, createdAt, updatedAt
+    //   - Company Drivers authenticate via `companyDriverLogin` custom token with claims:
+    //     { role: 'company_driver', companyId, fleetDriverId }.
     //   Note: Admin Panel also queries collectionGroup('transactions') and records manual commission_settlement entries.
     //
     // Collection: drivers_public/{driverId}
@@ -63,6 +68,7 @@ service cloud.firestore {
     //   Shipper creates in 'pending' state (requires verified + admin-approved shipper, unpaid initial state).
     //   Shipper can edit own unassigned 'pending' booking, attach documents, or sync verified Paystack payment mirror.
     //   Eligible verified drivers accept, update live GPS location, progress sequential geofenced stages, or release.
+    //   Company drivers (custom token role == 'company_driver') can read/update only their own assigned bookings (`assignedDriverId == token.fleetDriverId`).
     //   Authorized Admin staff can read, assign drivers, update status, or cancel.
     //   Subcollections: chats/{chatSessionId}, chats/{chatSessionId}/messages/{messageId}, messages/{messageId}
     //
@@ -341,8 +347,30 @@ service cloud.firestore {
     function isBusinessFleetOwner(companyId) {
       let dPath = /databases/$(database)/documents/drivers/$(companyId);
       return isOwner(companyId) &&
-        exists(dPath) &&
-        get(dPath).data.get('accountType', 'individual') in ['business', 'Business', 'BUSINESS'];
+        exists(dPath) && (
+          get(dPath).data.get('accountType', 'individual') in ['business', 'Business', 'BUSINESS'] ||
+          get(dPath).data.get('role', '') in ['business_driver', 'business', 'company']
+        );
+    }
+
+    // Server-signed Custom Token helpers for Company Drivers (minted by companyDriverLogin)
+    function isCompanyDriverOf(companyId) {
+      return isAuthenticated() &&
+        request.auth.token.get('role', '') == 'company_driver' &&
+        request.auth.token.get('companyId', '') == companyId &&
+        request.auth.token.get('fleetDriverId', '') != '';
+    }
+
+    function isSelfCompanyDriver(companyId, fleetDriverId) {
+      return isCompanyDriverOf(companyId) &&
+        request.auth.token.get('fleetDriverId', '') == fleetDriverId;
+    }
+
+    function isAssignedCompanyDriver(b) {
+      return isAuthenticated() &&
+        request.auth.token.get('role', '') == 'company_driver' &&
+        request.auth.token.get('fleetDriverId', '') != '' &&
+        b.get('assignedDriverId', '') == request.auth.token.get('fleetDriverId', '');
     }
 
     // =========================================================================
@@ -629,6 +657,30 @@ service cloud.firestore {
       return isAccrual || isSettlement;
     }
 
+    // Tightly scoped accrual-only update when a Company Driver completes a delivery
+    // for their parent fleet company (cannot lower commissionOwed or touch any non-ledger fields).
+    function isValidCompanyDriverTripCompletionAccrual() {
+      let prev = resource.data;
+      let next = request.resource.data;
+      let changed = next.diff(prev).affectedKeys();
+      let prevOwed = (prev.get('commissionOwed', 0) is number) ? prev.get('commissionOwed', 0) : 0;
+      let nextOwed = (next.get('commissionOwed', 0) is number) ? next.get('commissionOwed', 0) : 0;
+      let prevGross = (prev.get('totalGrossEarnings', 0) is number) ? prev.get('totalGrossEarnings', 0) : 0;
+      let nextGross = (next.get('totalGrossEarnings', 0) is number) ? next.get('totalGrossEarnings', 0) : 0;
+      let prevTrips = (prev.get('completedTripsCount', 0) is int) ? prev.get('completedTripsCount', 0) : 0;
+      let nextTrips = (next.get('completedTripsCount', 0) is int) ? next.get('completedTripsCount', 0) : 0;
+      return changed.hasOnly([
+          'commissionOwed', 'totalGrossEarnings', 'completedTripsCount',
+          'isCommissionBlocked', 'lastTripCompletedAt'
+        ]) &&
+        nextOwed is number && nextOwed >= prevOwed && nextOwed <= 10000000 &&
+        nextGross is number && nextGross >= prevGross && nextGross <= 100000000 &&
+        nextTrips is int && nextTrips == prevTrips + 1 &&
+        isOptionalBool(next, 'isCommissionBlocked') &&
+        (nextOwed <= 0.005 || next.get('isCommissionBlocked', false) == true) &&
+        isOptionalTimestamp(next, 'lastTripCompletedAt');
+    }
+
     function isValidDriverDiditChange(prev, next) {
       return (next.get('diditVerified', false) != true || prev.get('diditVerified', false) == true) &&
         (next.get('isVerified', false) != true || prev.get('isVerified', false) == true) &&
@@ -714,8 +766,12 @@ service cloud.firestore {
     }
 
     function isValidDriverPublicDoc(data, driverId) {
+      let isCompDriverToken = request.auth != null &&
+        request.auth.token.get('role', '') == 'company_driver';
       return hasOnlyAllowedFields(data, [
           'id', 'driverId', 'vehicleType', 'vehicleModel', 'licensePlate',
+          'companyId', 'companyName', 'truckId', 'truckName',
+          'fleetDriverId', 'driverName', 'accountType', 'activeBookingId',
           'status', 'isOnline', 'currentLocation', 'heading', 'bearing',
           'rating', 'completedTrips', 'lastSeen', 'updatedAt'
         ]) &&
@@ -727,6 +783,20 @@ service cloud.firestore {
         isOptionalString(data, 'vehicleType', 0, 80) &&
         isOptionalString(data, 'vehicleModel', 0, 120) &&
         isOptionalString(data, 'licensePlate', 0, 40) &&
+        isOptionalString(data, 'companyId', 0, 128) &&
+        isOptionalString(data, 'companyName', 0, 150) &&
+        isOptionalString(data, 'truckId', 0, 128) &&
+        isOptionalString(data, 'truckName', 0, 120) &&
+        isOptionalString(data, 'fleetDriverId', 0, 128) &&
+        isOptionalString(data, 'driverName', 0, 120) &&
+        isOptionalString(data, 'accountType', 0, 40) &&
+        isOptionalString(data, 'activeBookingId', 0, 128) &&
+        (
+          !isCompDriverToken || (
+            (!('companyId' in data) || data.companyId == null || data.companyId == '' || data.companyId == request.auth.token.get('companyId', '')) &&
+            (!('fleetDriverId' in data) || data.fleetDriverId == null || data.fleetDriverId == '' || data.fleetDriverId == request.auth.token.get('fleetDriverId', ''))
+          )
+        ) &&
         (!('currentLocation' in data) || data.currentLocation == null || data.currentLocation is latlng) &&
         isOptionalNum(data, 'heading', -360, 360) &&
         isOptionalNum(data, 'bearing', -360, 360) &&
@@ -1146,6 +1216,7 @@ service cloud.firestore {
           'general', 'order', 'booking', 'job', 'payment', 'earnings',
           'promotion', 'security', 'chat', 'system', 'geofence',
           'booking_payment_due', 'booking_paid', 'shipper_refund', 'refund',
+          'cash_payment_reported', 'cash_payment_confirmed', 'cash_payment_disputed',
           'driver_cancelled_booking', 'kyc', 'kyb', 'verification', 'delivery', 'pod'
         ] &&
         data.isRead is bool &&
@@ -1185,7 +1256,8 @@ service cloud.firestore {
     function isValidFleetDriver(data, companyId) {
       return hasOnlyAllowedFields(data, [
           'id', 'companyId', 'fullName', 'phoneNumber', 'licenseNumber', 'licenseClass',
-          'status', 'pin', 'assignedTruckId', 'assignedTruckPlate', 'currentBookingId',
+          'status', 'pin', 'pinHash', 'profilePicture',
+          'assignedTruckId', 'assignedTruckPlate', 'currentBookingId',
           'rating', 'completedTrips', 'createdAt', 'updatedAt'
         ]) &&
         hasRequiredFields(data, ['id', 'companyId', 'fullName', 'phoneNumber', 'status', 'pin']) &&
@@ -1197,6 +1269,12 @@ service cloud.firestore {
         isOptionalString(data, 'licenseClass', 0, 100) &&
         data.status in ['available', 'on_trip', 'off_duty'] &&
         isValidString(data.pin, 4, 8) &&
+        isOptionalString(data, 'pinHash', 0, 300) &&
+        (
+          !('profilePicture' in data) || data.profilePicture == null ||
+          data.profilePicture == '' ||
+          (isValidUrl(data.profilePicture) && data.profilePicture.size() <= 2048)
+        ) &&
         isOptionalString(data, 'assignedTruckId', 0, 128) &&
         isOptionalString(data, 'assignedTruckPlate', 0, 30) &&
         isOptionalString(data, 'currentBookingId', 0, 128) &&
@@ -1206,18 +1284,70 @@ service cloud.firestore {
         isOptionalTimestamp(data, 'updatedAt');
     }
 
+    function isValidCompanyDriverFleetTruckRelease(companyId) {
+      let prev = resource.data;
+      let next = request.resource.data;
+      let changed = next.diff(prev).affectedKeys();
+      return isValidFleetTruck(next, companyId) &&
+        changed.hasOnly(['status', 'currentBookingId', 'updatedAt']) &&
+        next.status == 'available' &&
+        (!('currentBookingId' in next) || next.currentBookingId == null || next.currentBookingId == '') &&
+        areImmutableFieldsUnchanged([
+          'id', 'companyId', 'truckName', 'licensePlate', 'truckType', 'truckModel',
+          'capacity', 'assignedDriverId', 'assignedDriverName', 'assignedDriverPhone', 'createdAt'
+        ]);
+    }
+
+    function isValidCompanyDriverFleetDriverRelease(companyId) {
+      let prev = resource.data;
+      let next = request.resource.data;
+      let changed = next.diff(prev).affectedKeys();
+      let prevTrips = (prev.get('completedTrips', 0) is int) ? prev.get('completedTrips', 0) : 0;
+      let nextTrips = (next.get('completedTrips', 0) is int) ? next.get('completedTrips', 0) : 0;
+      return isValidFleetDriver(next, companyId) &&
+        changed.hasOnly(['status', 'currentBookingId', 'completedTrips', 'updatedAt']) &&
+        next.status == 'available' &&
+        (!('currentBookingId' in next) || next.currentBookingId == null || next.currentBookingId == '') &&
+        (nextTrips == prevTrips || nextTrips == prevTrips + 1) &&
+        areImmutableFieldsUnchanged([
+          'id', 'companyId', 'fullName', 'phoneNumber', 'licenseNumber', 'licenseClass',
+          'pin', 'pinHash', 'profilePicture', 'assignedTruckId', 'assignedTruckPlate', 'rating', 'createdAt'
+        ]);
+    }
+
+    function isValidCompanyDriverDutyToggle(companyId) {
+      let prev = resource.data;
+      let next = request.resource.data;
+      let changed = next.diff(prev).affectedKeys();
+      return isValidFleetDriver(next, companyId) &&
+        prev.get('status', 'available') in ['available', 'off_duty'] &&
+        (!('currentBookingId' in prev) || prev.currentBookingId == null || prev.currentBookingId == '') &&
+        next.status in ['available', 'off_duty'] &&
+        changed.hasOnly(['status', 'updatedAt']) &&
+        areImmutableFieldsUnchanged([
+          'id', 'companyId', 'fullName', 'phoneNumber', 'licenseNumber', 'licenseClass',
+          'pin', 'pinHash', 'profilePicture', 'assignedTruckId', 'assignedTruckPlate',
+          'currentBookingId', 'rating', 'completedTrips', 'createdAt'
+        ]);
+    }
+
     function isValidNotification(data) {
       return hasOnlyAllowedFields(data, [
-          'id', 'title', 'body', 'message', 'type', 'timestamp', 'isRead', 'targetId', 'createdAt'
+          'id', 'title', 'body', 'message', 'type', 'timestamp', 'isRead', 'targetId', 'bookingId', 'createdAt'
         ]) &&
         hasRequiredFields(data, ['title', 'message', 'type', 'isRead']) &&
         isOptionalString(data, 'id', 0, 128) &&
         isValidString(data.title, 1, 160) &&
         isOptionalString(data, 'body', 0, 1000) &&
         isValidString(data.message, 1, 1000) &&
-        data.type in ['general', 'order', 'booking', 'job', 'payment', 'earnings', 'promotion', 'security', 'chat', 'system', 'geofence'] &&
+        data.type in [
+          'general', 'order', 'booking', 'job', 'payment', 'earnings',
+          'promotion', 'security', 'chat', 'system', 'geofence',
+          'booking_paid', 'cash_payment_reported', 'cash_payment_confirmed', 'cash_payment_disputed'
+        ] &&
         data.isRead is bool &&
         isOptionalString(data, 'targetId', 0, 128) &&
+        isOptionalString(data, 'bookingId', 0, 128) &&
         isOptionalTimestampOrDateString(data, 'timestamp') &&
         isOptionalTimestamp(data, 'createdAt');
     }
@@ -1522,7 +1652,8 @@ service cloud.firestore {
         b.get('driverId', '') == request.auth.uid ||
         b.get('driver_id', '') == request.auth.uid ||
         b.get('companyId', '') == request.auth.uid ||
-        b.get('assignedDriverId', '') == request.auth.uid
+        b.get('assignedDriverId', '') == request.auth.uid ||
+        isAssignedCompanyDriver(b)
       );
     }
 
@@ -1556,7 +1687,11 @@ service cloud.firestore {
         // Preserved server/driver audit fields when editing an existing released pending booking
         'lastDriverCancelledAt', 'driverCancellationCount', 'driver',
         'refundStatus', 'refundReference', 'refundAmountUsd', 'refundAmountGhs',
-        'refundMethod', 'refundAccount', 'refundAccountName', 'refundFailureReason', 'refundedAt'
+        'refundMethod', 'refundAccount', 'refundAccountName', 'refundFailureReason', 'refundedAt',
+        // Cash settlement two-step audit fields
+        'paidCash', 'cashReportedByUserId', 'cashReportedAt',
+        'cashConfirmedBy', 'cashConfirmedByUid', 'cashConfirmedAt',
+        'cashDisputeReason', 'cashDisputedAt', 'cashDisputedBy', 'adminCashResolutionNote'
       ];
     }
 
@@ -1869,7 +2004,7 @@ service cloud.firestore {
         isOptionalNum(next, 'platformFee', 0, prevPrice + 0.05) &&
         isOptionalNum(next, 'platformCommissionPercent', 0, 100) &&
         isOptionalNum(next, 'driverPayout', 0, prevPrice + 0.05) &&
-        (!('driverPayoutStatus' in next) || (isPaidOnline && next.driverPayoutStatus == 'ready_for_payout')) &&
+        (!next.diff(prev).affectedKeys().hasAny(['driverPayoutStatus']) || (isPaidOnline && next.driverPayoutStatus == 'ready_for_payout')) &&
         isOptionalTimestamp(next, 'completedAt');
     }
 
@@ -1974,7 +2109,8 @@ service cloud.firestore {
           get(bPath).data.get('driverId', '') == request.auth.uid ||
           get(bPath).data.get('driver_id', '') == request.auth.uid ||
           get(bPath).data.get('companyId', '') == request.auth.uid ||
-          get(bPath).data.get('assignedDriverId', '') == request.auth.uid
+          get(bPath).data.get('assignedDriverId', '') == request.auth.uid ||
+          isAssignedCompanyDriver(get(bPath).data)
         );
     }
 
@@ -2006,7 +2142,7 @@ service cloud.firestore {
         ]) &&
         hasRequiredFields(data, ['senderId', 'senderRole', 'type', 'text', 'status', 'isSeen']) &&
         data.senderId == request.auth.uid &&
-        data.senderRole in ['driver', 'business_driver', 'user', 'shipper', 'business_shipper', 'agent'] &&
+        data.senderRole in ['driver', 'business_driver', 'company_driver', 'user', 'shipper', 'business_shipper', 'agent'] &&
         data.type in ['text', 'audio', 'image', 'location'] &&
         isValidString(data.text, 1, 2000) &&
         isOptionalString(data, 'chatSessionId', 0, 160) &&
@@ -2089,29 +2225,44 @@ service cloud.firestore {
           isValidSelfAccountDeletionArchive()
         )
       ) || (
+        isCompanyDriverOf(driverId) &&
+        isValidCompanyDriverTripCompletionAccrual()
+      ) || (
         (isSuperAdmin() || hasAdminScreen('drivers') || hasAdminScreen('transporters') || hasAdminScreen('bookings') || hasAdminScreen('financials')) &&
         isValidAdminDriverUpdate()
       ) || isAdmin();
       allow delete: if isSuperAdmin() || hasAdminScreen('drivers') || hasAdminScreen('transporters');
 
       match /trucks/{truckId} {
-        allow read: if isOwner(driverId) || isAdmin();
+        allow read: if isOwner(driverId) || isCompanyDriverOf(driverId) || isAdmin();
         allow create: if isBusinessFleetOwner(driverId) &&
           isValidFleetTruck(request.resource.data, driverId);
-        allow update: if isBusinessFleetOwner(driverId) &&
+        allow update: if (
+          isBusinessFleetOwner(driverId) &&
           isValidFleetTruck(request.resource.data, driverId) &&
-          areImmutableFieldsUnchanged(['id', 'companyId', 'createdAt']);
+          areImmutableFieldsUnchanged(['id', 'companyId', 'createdAt'])
+        ) || (
+          isCompanyDriverOf(driverId) &&
+          isValidCompanyDriverFleetTruckRelease(driverId)
+        );
         allow delete: if isBusinessFleetOwner(driverId) &&
           resource.data.get('status', 'available') != 'on_trip';
       }
 
       match /fleet_drivers/{fleetDriverId} {
-        allow read: if isOwner(driverId) || isAdmin();
+        allow read: if isOwner(driverId) || isSelfCompanyDriver(driverId, fleetDriverId) || isAdmin();
         allow create: if isBusinessFleetOwner(driverId) &&
           isValidFleetDriver(request.resource.data, driverId);
-        allow update: if isBusinessFleetOwner(driverId) &&
+        allow update: if (
+          isBusinessFleetOwner(driverId) &&
           isValidFleetDriver(request.resource.data, driverId) &&
-          areImmutableFieldsUnchanged(['id', 'companyId', 'createdAt']);
+          areImmutableFieldsUnchanged(['id', 'companyId', 'createdAt'])
+        ) || (
+          isSelfCompanyDriver(driverId, fleetDriverId) && (
+            isValidCompanyDriverFleetDriverRelease(driverId) ||
+            isValidCompanyDriverDutyToggle(driverId)
+          )
+        );
         allow delete: if isBusinessFleetOwner(driverId) &&
           resource.data.get('status', 'available') != 'on_trip';
       }
@@ -2143,6 +2294,9 @@ service cloud.firestore {
             isValidTripEarningsTx(request.resource.data, txId) ||
             isValidDriverCommissionSettlementTx(request.resource.data, txId)
           )
+        ) || (
+          isCompanyDriverOf(driverId) &&
+          isValidTripEarningsTx(request.resource.data, txId)
         ) || (
           (isSuperAdmin() || hasAdminScreen('financials')) &&
           isValidAdminCommissionSettlementTx(request.resource.data, txId)

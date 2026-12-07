@@ -36,8 +36,13 @@ class BookingModel {
   double? cargoValue;
   String? paymentMethod; // e.g., 'Cash on Delivery', 'Paystack (Online)'
   String? initialPaymentMethod;
-  String paymentStatus; // 'unpaid', 'pending', 'paid'
+  String paymentStatus; // 'unpaid', 'pending', 'paid', 'cash_pending_confirmation', 'paid_cash', 'cash_disputed'
   bool paidOnline;
+  bool paidCash;
+  DateTime? cashReportedAt;
+  String? cashConfirmedBy; // 'driver' or 'admin'
+  DateTime? cashConfirmedAt;
+  String? cashDisputeReason;
   String? paymentReference;
   String? paymentChannel;
   String? paymentNetwork;
@@ -138,6 +143,11 @@ class BookingModel {
     this.initialPaymentMethod,
     this.paymentStatus = 'unpaid',
     this.paidOnline = false,
+    this.paidCash = false,
+    this.cashReportedAt,
+    this.cashConfirmedBy,
+    this.cashConfirmedAt,
+    this.cashDisputeReason,
     this.paymentReference,
     this.paymentChannel,
     this.paymentNetwork,
@@ -175,6 +185,17 @@ class BookingModel {
       ((paymentMethod ?? '').toLowerCase().contains('paystack') &&
           (paymentReference ?? '').isNotEmpty);
 
+  bool get isCashPendingConfirmation =>
+      !isPaidOnline && paymentStatus.toLowerCase().trim() == 'cash_pending_confirmation';
+
+  bool get isPaidCash =>
+      !isPaidOnline && (paidCash || paymentStatus.toLowerCase().trim() == 'paid_cash');
+
+  bool get isCashDisputed =>
+      !isPaidOnline && paymentStatus.toLowerCase().trim() == 'cash_disputed';
+
+  bool get isPaymentSettled => isPaidOnline || isPaidCash;
+
   bool get isLoadedOnTruckOrInTransit {
     final clean = status.toLowerCase().trim().replaceAll(RegExp(r'[^a-z]'), '');
     return clean == 'intransit' ||
@@ -185,7 +206,11 @@ class BookingModel {
 
   bool get requiresOnlinePaymentPrompt {
     final clean = status.toLowerCase().trim().replaceAll(RegExp(r'[^a-z]'), '');
-    return isLoadedOnTruckOrInTransit && !isPaidOnline && clean != 'cancelled' && clean != 'canceled';
+    return isLoadedOnTruckOrInTransit &&
+        !isPaymentSettled &&
+        !isCashPendingConfirmation &&
+        clean != 'cancelled' &&
+        clean != 'canceled';
   }
 
   String get normalizedRefundStatus => (refundStatus ?? '').toLowerCase().trim();
@@ -289,6 +314,11 @@ class BookingModel {
       if (initialPaymentMethod != null) 'initialPaymentMethod': initialPaymentMethod,
       'paymentStatus': paymentStatus,
       'paidOnline': paidOnline,
+      if (paidCash) 'paidCash': paidCash,
+      if (cashReportedAt != null) 'cashReportedAt': cashReportedAt!.toIso8601String(),
+      if (cashConfirmedBy != null) 'cashConfirmedBy': cashConfirmedBy,
+      if (cashConfirmedAt != null) 'cashConfirmedAt': cashConfirmedAt!.toIso8601String(),
+      if (cashDisputeReason != null) 'cashDisputeReason': cashDisputeReason,
       if (paymentReference != null) 'paymentReference': paymentReference,
       if (paymentChannel != null) 'paymentChannel': paymentChannel,
       if (paymentNetwork != null) 'paymentNetwork': paymentNetwork,
@@ -366,6 +396,19 @@ class BookingModel {
         initialPaymentMethod: data['initialPaymentMethod']?.toString(),
         paymentStatus: (data['paymentStatus'] ?? (data['paidOnline'] == true ? 'paid' : 'unpaid')).toString(),
         paidOnline: data['paidOnline'] == true || (data['paymentStatus']?.toString().toLowerCase() == 'paid'),
+        paidCash: data['paidCash'] == true || (data['paymentStatus']?.toString().toLowerCase() == 'paid_cash'),
+        cashReportedAt: data['cashReportedAt'] != null
+            ? (data['cashReportedAt'] is Timestamp
+                ? (data['cashReportedAt'] as Timestamp).toDate()
+                : DateTime.tryParse(data['cashReportedAt'].toString()))
+            : null,
+        cashConfirmedBy: data['cashConfirmedBy']?.toString(),
+        cashConfirmedAt: data['cashConfirmedAt'] != null
+            ? (data['cashConfirmedAt'] is Timestamp
+                ? (data['cashConfirmedAt'] as Timestamp).toDate()
+                : DateTime.tryParse(data['cashConfirmedAt'].toString()))
+            : null,
+        cashDisputeReason: data['cashDisputeReason']?.toString(),
         paymentReference: data['paymentReference']?.toString(),
         paymentChannel: data['paymentChannel']?.toString(),
         paymentNetwork: data['paymentNetwork']?.toString(),

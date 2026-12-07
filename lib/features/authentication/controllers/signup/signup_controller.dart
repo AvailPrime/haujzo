@@ -43,6 +43,11 @@ class SignupController extends GetxController {
   @override
   void onInit() {
     super.onInit();
+    final initialCountry = selectedCountryObject.value;
+    if (initialCountry != null) {
+      selectedCountry.value = initialCountry.name;
+      selectedCountryCode.value = initialCountry.code;
+    }
     ever(selectedCountryObject, (AvailCountry? country) {
       if (country != null) {
         selectedCountry.value = country.name;
@@ -94,8 +99,12 @@ class SignupController extends GetxController {
         email: email.text.trim(),
         phoneNumber: formattedPhone,
         profilePicture: '',
-        country: selectedCountry.value,
-        countryCode: selectedCountryCode.value,
+        country: selectedCountry.value.isNotEmpty
+            ? selectedCountry.value
+            : (selectedCountryObject.value?.name ?? 'Ghana'),
+        countryCode: selectedCountryCode.value.isNotEmpty
+            ? selectedCountryCode.value
+            : (selectedCountryObject.value?.code ?? 'GH'),
         role: isBusiness ? 'business_shipper' : 'shipper',
         accountType: accountType.value,
         companyName: isBusiness ? companyName.text.trim() : '',

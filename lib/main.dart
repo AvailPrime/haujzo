@@ -3,6 +3,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 import 'commons/widgets/splash/splash_screen.dart';
@@ -20,6 +21,11 @@ void main() async {
 
   /// -- Widgets Binding
   final WidgetsBinding widgetsBinding = WidgetsFlutterBinding.ensureInitialized();
+
+  /// -- Enable Web Semantics so search crawlers & screen readers can read rendered page content
+  if (kIsWeb) {
+    SemanticsBinding.instance.ensureSemantics();
+  }
 
   /// -- GetX Local Storage
   await GetStorage.init();
@@ -118,6 +124,7 @@ class App extends StatelessWidget {
       initialBinding: GeneralBindings(),
       initialRoute: AvailRoutes.navigationMenu,
       getPages: AppRoutes.pages,
+      unknownRoute: AppRoutes.unknownRoute,
       defaultTransition: Transition.fade,
       transitionDuration: const Duration(milliseconds: 180),
     );

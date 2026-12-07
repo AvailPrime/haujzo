@@ -6,13 +6,24 @@ import 'package:iconsax/iconsax.dart';
 import 'commons/widgets/layouts/header/shipper_header.dart';
 import 'commons/widgets/layouts/sidebar/shipper_sidebar.dart';
 import 'commons/widgets/layouts/site_layout.dart';
+import 'features/personalization/screens/address/add_new_address.dart';
 import 'features/personalization/screens/address/address.dart';
+import 'features/personalization/screens/legal/about_us.dart';
+import 'features/personalization/screens/legal/help_support.dart';
+import 'features/personalization/screens/legal/privacy_policy.dart';
+import 'features/personalization/screens/legal/terms_of_service.dart';
 import 'features/personalization/screens/notifications/notifications.dart';
+import 'features/personalization/screens/payment_methods/add_new_payment.dart';
 import 'features/personalization/screens/payment_methods/payment_methods.dart';
+import 'features/personalization/screens/privacy/privacy_settings.dart';
+import 'features/personalization/screens/profile/profile.dart';
 import 'features/personalization/screens/settings/settings.dart';
 import 'features/personalization/screens/truck_details/truck_details_screen.dart';
+import 'features/personalization/screens/verification/didit_verification_screen.dart';
+import 'features/shop/screens/bookings/booking_details_screen.dart';
 import 'features/shop/screens/bookings/my_bookings_screen.dart';
 import 'features/shop/screens/customer_home/customer_home.dart';
+import 'features/shop/screens/customer_home/job_dispatch_screen.dart';
 import 'routes/routes.dart';
 import 'utils/constants/colors.dart';
 import 'utils/helpers/helper_functions.dart';
@@ -24,7 +35,9 @@ class NavigationMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final controller = Get.put(NavigationController(), permanent: true);
+    final controller = Get.isRegistered<NavigationController>()
+        ? NavigationController.instance
+        : Get.put(NavigationController(initialIndex: initialIndex), permanent: true);
     if (controller.selectedIndex.value != initialIndex) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         controller.selectedIndex.value = initialIndex;
@@ -207,6 +220,8 @@ class _NavigationMenuWide extends StatelessWidget {
 }
 
 class NavigationController extends GetxController {
+  NavigationController({int initialIndex = 0}) : selectedIndex = initialIndex.obs;
+
   static NavigationController get instance => Get.find();
 
   static const Map<int, String> tabRoutes = {
@@ -227,32 +242,68 @@ class NavigationController extends GetxController {
   /// 4: Saved Addresses
   /// 5: Notifications
   /// 6: Account & Settings
-  final RxInt selectedIndex = 0.obs;
+  final RxInt selectedIndex;
 
   /// Detail sub-screen currently displayed in-place inside the content area
   final Rx<Widget?> subScreen = Rx<Widget?>(null);
   final Rx<String?> subScreenTitle = Rx<String?>(null);
+  final Rx<String?> subScreenRoute = Rx<String?>(null);
 
-  void openSubScreen(Widget screen, {String? title}) {
-    subScreen.value = screen;
-    subScreenTitle.value = title;
+  /// Maps embedded sub-screen widgets to their canonical web URL route.
+  String? _resolveSubScreenRoute(Widget screen) {
+    if (screen is TermsOfServiceScreen) return AvailRoutes.termsOfService;
+    if (screen is PrivacyPolicyScreen) return AvailRoutes.privacyPolicy;
+    if (screen is AboutUsScreen) return AvailRoutes.aboutUs;
+    if (screen is HelpSupportScreen) return AvailRoutes.helpSupport;
+    if (screen is ProfileScreen) return AvailRoutes.userProfile;
+    if (screen is DiditVerificationScreen) return AvailRoutes.diditVerification;
+    if (screen is PrivacySettingsScreen) return AvailRoutes.privacySettings;
+    if (screen is AddNewAddressScreen) return AvailRoutes.addNewAddress;
+    if (screen is AddNewPaymentScreen) return AvailRoutes.addNewPayment;
+    if (screen is JobDispatchScreen) return AvailRoutes.jobDispatch;
+    if (screen is BookingDetailsScreen) return AvailRoutes.bookingDetails;
+    return null;
   }
 
-  void closeSubScreen() {
+  void _syncWebUrl(String path) {
+    if (!kIsWeb) return;
+    if (Uri.base.path != path) {
+      SystemNavigator.routeInformationUpdated(
+        uri: Uri.parse(path),
+        replace: true,
+      );
+    }
+  }
+
+  void openSubScreen(Widget screen, {String? title, String? route}) {
+    final resolvedRoute = route ?? _resolveSubScreenRoute(screen);
+    subScreen.value = screen;
+    subScreenTitle.value = title;
+    subScreenRoute.value = resolvedRoute;
+    if (resolvedRoute != null) {
+      _syncWebUrl(resolvedRoute);
+    }
+  }
+
+  void closeSubScreen({bool syncUrl = true}) {
+    final hadSubScreen = subScreen.value != null;
     subScreen.value = null;
     subScreenTitle.value = null;
+    subScreenRoute.value = null;
+    if (syncUrl && hadSubScreen) {
+      final path = tabRoutes[selectedIndex.value] ?? AvailRoutes.navigationMenu;
+      _syncWebUrl(path);
+    }
   }
 
   @override
   void onInit() {
     super.onInit();
-    if (kIsWeb) {
-      ever(selectedIndex, (int index) {
-        final path = tabRoutes[index] ?? AvailRoutes.navigationMenu;
-        SystemNavigator.routeInformationUpdated(uri: Uri.parse(path), replace: true);
-      });
-    }
-    ever(selectedIndex, (_) => closeSubScreen());
+    ever(selectedIndex, (int index) {
+      closeSubScreen(syncUrl: false);
+      final path = tabRoutes[index] ?? AvailRoutes.navigationMenu;
+      _syncWebUrl(path);
+    });
   }
 
   final List<String> titles = const [
@@ -296,19 +347,21 @@ class NavigationController extends GetxController {
   }
 
   void selectMobileTab(int mobileIndex) {
-    closeSubScreen();
+    final int targetIndex;
     switch (mobileIndex) {
       case 0:
-        selectedIndex.value = 0;
+        targetIndex = 0;
         break;
       case 1:
-        selectedIndex.value = 1;
+        targetIndex = 1;
         break;
       case 2:
-        selectedIndex.value = 6;
+        targetIndex = 6;
         break;
       default:
-        selectedIndex.value = 0;
+        targetIndex = 0;
     }
+    closeSubScreen(syncUrl: selectedIndex.value == targetIndex);
+    selectedIndex.value = targetIndex;
   }
 }

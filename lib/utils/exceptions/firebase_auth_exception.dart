@@ -11,13 +11,13 @@ class AvailFirebaseAuthException{
     switch (code) {
     // Basic authentication errors
       case 'invalid-email':
-        return 'The email address is not valid.';
+        return 'Please enter a valid email address.';
       case 'user-disabled':
-        return 'This user account has been disabled.';
+        return 'This account has been disabled. Please contact Haujzo support for assistance.';
       case 'user-not-found':
-        return 'No user found with this email.';
+        return 'No shipper account was found with this email. Please sign up or create a new account to continue.';
       case 'wrong-password':
-        return 'Incorrect password. Please try again.';
+        return 'Incorrect password. Please try again or tap "Forgot Password?" to reset it.';
 
     // Registration / sign-up errors
       case 'email-already-in-use':
@@ -51,7 +51,8 @@ class AvailFirebaseAuthException{
       case 'credential-already-in-use':
         return 'The credential is already associated with another account.';
       case 'invalid-credential':
-        return 'The provided authentication credential is invalid.';
+      case 'invalid-login-credentials':
+        return 'Account not found or incorrect email/password. Please check your details or create a new account to continue.';
       case 'invalid-verification-code':
         return 'The verification code is invalid. Please try again.';
       case 'invalid-verification-id':
@@ -117,7 +118,7 @@ class AvailFirebaseAuthException{
 
     // Catch-all
       default:
-        return 'An unexpected error occurred. [$code]';
+        return 'Unable to complete authentication right now. Please try again.';
     }
   }
 }

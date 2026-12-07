@@ -5,36 +5,66 @@ import 'package:get_storage/get_storage.dart';
 import '../../../../commons/widgets/loader/loaders.dart';
 import '../../../../commons/widgets/network/network_manager.dart';
 import '../../../../data/repositories/authentication/authentication_repository.dart';
+import '../../../../routes/routes.dart';
 import '../../../../utils/constants/image_strings.dart';
 import '../../../../utils/popups/full_screen_loader.dart';
 import '../../../personalization/controllers/user_controller.dart';
 
 class LoginController extends GetxController {
-  //Variables
+  // Variables
   final rememberMe = false.obs;
   final hidePassword = true.obs;
   final localStorage = GetStorage();
   final email = TextEditingController();
   final password = TextEditingController();
   GlobalKey<FormState> loginFormKey = GlobalKey<FormState>();
-  
+
   final userController = UserController.instance;
 
   @override
   void onInit() {
     // Read from GetStorage safely — if null, use empty string
-    email.text = localStorage.read('REMEMBER_ME_MAIL') ?? "";
-    password.text = localStorage.read('REMEMBER_ME_PASSWORD') ?? "";
+    email.text = localStorage.read('REMEMBER_ME_MAIL') ?? '';
+    password.text = localStorage.read('REMEMBER_ME_PASSWORD') ?? '';
     super.onInit();
-  }/// this will store the email and password in the local storage if Remember me is true
+  }
 
-  /// Login function (and i named it loginWithEmailAndPassword instead of emailAndPasswordSignIn)
+  void _showLoginError(Object e) {
+    final isUnauthorized = e is ShipperAuthFailureException && e.isUnauthorizedRole;
+    final isNotFound = e is ShipperAuthFailureException && e.isAccountNotFound;
+    final showSignUp = e is ShipperAuthFailureException && e.shouldSuggestSignUp;
 
+    final title = isUnauthorized
+        ? 'Access Restricted'
+        : (isNotFound ? 'Account Not Found' : 'Sign In Failed');
+
+    AvailLoaders.errorSnackBar(
+      title: title,
+      message: e.toString(),
+      duration: (isUnauthorized || showSignUp) ? 6 : 4,
+      mainButton: showSignUp
+          ? TextButton(
+              onPressed: () {
+                if (Get.isSnackbarOpen) Get.back();
+                Get.toNamed(AvailRoutes.signup);
+              },
+              child: const Text(
+                'Sign Up',
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+              ),
+            )
+          : null,
+    );
+  }
+
+  /// Login function with strict Shipper role verification
   Future<void> loginWithEmailAndPassword() async {
     try {
       // Start Loading
       AvailFullScreenLoader.openLoadingDialog(
-          'Logging you in...', AvailImages.loadingAnimation);
+        'Logging you in...',
+        AvailImages.loadingAnimation,
+      );
 
       // Check internet connectivity
       final isConnected = await NetworkManager.instance.isConnected();
@@ -49,50 +79,48 @@ class LoginController extends GetxController {
         return;
       }
 
-      // Policy Privacy Check
+      // Save Remember Me if enabled
       if (rememberMe.value) {
         localStorage.write('REMEMBER_ME_MAIL', email.text.trim());
         localStorage.write('REMEMBER_ME_PASSWORD', password.text.trim());
       }
 
-      // Login user using email and password
-      final userCredential =
-          await AuthenticationRepository.instance.loginWithEmailAndPassword(
+      // Login user using email and password (validates Shipper role inside repository)
+      await AuthenticationRepository.instance.loginWithEmailAndPassword(
         email.text.trim(),
         password.text.trim(),
       );
 
-
-      // Remover loader
+      // Remove loader
       AvailFullScreenLoader.stopLoading();
 
       // Redirect
       await AuthenticationRepository.instance.onLoginSuccess();
-      AuthenticationRepository.instance.screenRedirect();
-
-
+      await AuthenticationRepository.instance.screenRedirect();
     } catch (e) {
-      // Remover loader
+      // Remove loader
       AvailFullScreenLoader.stopLoading();
-      // Show some Generic Error to the user
-      AvailLoaders.errorSnackBar(title: 'Error', message: e.toString());
+      _showLoginError(e);
     }
   }
 
-  /// Google Authentication SignIn
+  /// Google Authentication SignIn with strict Shipper role verification
   Future<void> googleSignIn() async {
-    try{
+    try {
       // Start Loading
-      AvailFullScreenLoader.openLoadingDialog('Logging you in...', AvailImages.loadingAnimation);
+      AvailFullScreenLoader.openLoadingDialog(
+        'Logging you in...',
+        AvailImages.loadingAnimation,
+      );
 
       // Check internet connectivity
       final isConnected = await NetworkManager.instance.isConnected();
-      if(!isConnected){
+      if (!isConnected) {
         AvailFullScreenLoader.stopLoading();
         return;
       }
 
-      // Google Authentication
+      // Google Authentication (blocks Driver/Admin accounts before saving any record)
       final userCredentials = await AuthenticationRepository.instance.signInWithGoogle();
 
       if (userCredentials == null) {
@@ -100,7 +128,7 @@ class LoginController extends GetxController {
         return;
       }
 
-      // Save user records
+      // Save user records (creates shipper profile only if new user)
       await userController.saveUserRecord(userCredentials);
 
       // Trigger Data Migration
@@ -110,12 +138,11 @@ class LoginController extends GetxController {
       AvailFullScreenLoader.stopLoading();
 
       // Redirect User
-      AuthenticationRepository.instance.screenRedirect();
-
-    }catch(e){
+      await AuthenticationRepository.instance.screenRedirect();
+    } catch (e) {
       // Remove loader
       AvailFullScreenLoader.stopLoading();
-      AvailLoaders.errorSnackBar(title: 'Error', message: e.toString());
+      _showLoginError(e);
     }
   }
 }

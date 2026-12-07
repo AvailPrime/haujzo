@@ -13,6 +13,7 @@ import '../chat/trip_chat_screen.dart';
 import '../customer_home/job_dispatch_screen.dart';
 import 'booking_details_screen.dart';
 import 'widgets/cancel_refund_dialog.dart';
+import 'widgets/cash_payment_dialog.dart';
 import '../../../../commons/widgets/images/driver_profile_avatar.dart';
 import 'package:truck_booking/navigation_menu.dart';
 import '../../../../routes/routes.dart';
@@ -65,11 +66,11 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
 
     final tabView = TabBarView(
       children: [
-        _buildFilteredList([]), // All
         _buildFilteredList(['pending']),
         _buildFilteredList(['confirmed', 'onTheWayToPickup', 'pickedUp', 'inTransit']),
         _buildFilteredList(['delivered']),
         _buildFilteredList(['cancelled']),
+        _buildFilteredList([]), // All
       ],
     );
 
@@ -219,11 +220,11 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
                           letterSpacing: 0.6,
                         ),
                         tabs: [
-                          Tab(text: 'ALL JOBS'),
                           Tab(text: 'PENDING'),
                           Tab(text: 'IN TRANSIT'),
                           Tab(text: 'DELIVERED'),
                           Tab(text: 'CANCELLED'),
+                          Tab(text: 'ALL JOBS'),
                         ],
                       ),
                     ],
@@ -437,11 +438,11 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
                   letterSpacing: 0.6,
                 ),
                 tabs: const [
-                  Tab(text: 'ALL MANIFESTS'),
                   Tab(text: 'PENDING'),
                   Tab(text: 'IN TRANSIT'),
                   Tab(text: 'DELIVERED'),
                   Tab(text: 'CANCELLED'),
+                  Tab(text: 'ALL MANIFESTS'),
                 ],
               ),
             ),
@@ -1525,11 +1526,15 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
                                 : booking.isRefundFailed
                                     ? Colors.red.withValues(alpha: 0.14)
                                     : Colors.amber.withValues(alpha: 0.18))
-                            : (booking.isPaidOnline
+                            : (booking.isPaidOnline || booking.isPaidCash
                                 ? Colors.green.withValues(alpha: 0.14)
-                                : (booking.requiresOnlinePaymentPrompt
-                                    ? Colors.orange.withValues(alpha: 0.16)
-                                    : Colors.grey.withValues(alpha: 0.12))),
+                                : booking.isCashPendingConfirmation
+                                    ? Colors.teal.withValues(alpha: 0.14)
+                                    : booking.isCashDisputed
+                                        ? Colors.red.withValues(alpha: 0.14)
+                                        : (booking.requiresOnlinePaymentPrompt
+                                            ? Colors.orange.withValues(alpha: 0.16)
+                                            : Colors.grey.withValues(alpha: 0.12))),
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text(
@@ -1545,11 +1550,17 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
                                             : 'PAID ONLINE (CANCELLED)')
                             : (booking.isPaidOnline
                                 ? 'PAID ONLINE ✓'
-                                : (booking.requiresOnlinePaymentPrompt
-                                    ? 'PAYMENT DUE ONLINE'
-                                    : (booking.paymentMethod ??
-                                            'CASH ON DELIVERY')
-                                        .toUpperCase())),
+                                : booking.isPaidCash
+                                    ? 'PAID IN CASH ✓'
+                                    : booking.isCashPendingConfirmation
+                                        ? 'CASH REPORTED (PENDING)'
+                                        : booking.isCashDisputed
+                                            ? 'CASH DISPUTED'
+                                            : (booking.requiresOnlinePaymentPrompt
+                                                ? 'PAYMENT DUE ONLINE'
+                                                : (booking.paymentMethod ??
+                                                        'CASH ON DELIVERY')
+                                                    .toUpperCase())),
                         style: TextStyle(
                           fontSize: 8.5,
                           fontWeight: FontWeight.w900,
@@ -1559,11 +1570,15 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
                                   : booking.isRefundFailed
                                       ? Colors.red.shade700
                                       : Colors.amber.shade900)
-                              : (booking.isPaidOnline
+                              : (booking.isPaidOnline || booking.isPaidCash
                                   ? Colors.green.shade700
-                                  : (booking.requiresOnlinePaymentPrompt
-                                      ? Colors.orange.shade800
-                                      : Colors.grey.shade700)),
+                                  : booking.isCashPendingConfirmation
+                                      ? Colors.teal.shade700
+                                      : booking.isCashDisputed
+                                          ? Colors.red.shade700
+                                          : (booking.requiresOnlinePaymentPrompt
+                                              ? Colors.orange.shade800
+                                              : Colors.grey.shade700)),
                         ),
                       ),
                     ),
@@ -1666,6 +1681,33 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
                               fontWeight: FontWeight.w900,
                               fontSize: 10,
                             ),
+                          ),
+                        )
+                      else if (booking.isCompleted &&
+                          !booking.isPaymentSettled &&
+                          !booking.isCashPendingConfirmation)
+                        TextButton.icon(
+                          onPressed: () =>
+                              CashPaymentConfirmDialog.show(context, booking),
+                          icon: Icon(Iconsax.money_tick,
+                              size: 13, color: Colors.green.shade700),
+                          label: Text(
+                            'PAID CASH',
+                            style: TextStyle(
+                              color: Colors.green.shade800,
+                              fontWeight: FontWeight.w900,
+                              fontSize: 10,
+                            ),
+                          ),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 7),
+                            backgroundColor:
+                                Colors.green.withValues(alpha: 0.13),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            minimumSize: const Size(0, 34),
                           ),
                         )
                       else if (booking.isCancelled &&

@@ -2,7 +2,6 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import * as logger from "firebase-functions/logger";
 import * as crypto from "crypto";
 import * as admin from "firebase-admin";
-import * as nodemailer from "nodemailer";
 
 const ADMIN_ROLES = new Set([
   "admin",
@@ -332,6 +331,8 @@ async function sendOtpEmail(toEmail: string, otpCode: string, adminName: string,
     );
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const nodemailer = require("nodemailer") as typeof import("nodemailer");
   const transporter = nodemailer.createTransport({
     host: cfg.smtpHost,
     port: cfg.smtpPort,
