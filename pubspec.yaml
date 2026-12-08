@@ -2,7 +2,7 @@ name: truck_booking
 description: "A Truck Booking and Freight Logistics Flutter App."
 publish_to: 'none'
 
-version: 1.0.4+8
+version: 1.0.4+9
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
