@@ -73,6 +73,15 @@ class BookingModel {
   double? driverRating;
   String? chatSessionId;
 
+  // Fleet & Live Tracking Details
+  String? companyId;
+  String? companyName;
+  String? assignedDriverId;
+  String? assignedTruckId;
+  GeoPoint? driverLocation;
+  double? driverHeading;
+  double? driverBearing;
+
   // Advanced Pricing, Trip Classification & Driver Allowances
   String tripType; // 'single' or 'round_trip'
   String roundTripLegMode; // 'loaded_loaded', 'loaded_empty', 'empty_loaded', 'empty_empty'
@@ -175,9 +184,45 @@ class BookingModel {
     this.vehicleModel,
     this.driverRating,
     this.chatSessionId,
+    this.companyId,
+    this.companyName,
+    this.assignedDriverId,
+    this.assignedTruckId,
+    this.driverLocation,
+    this.driverHeading,
+    this.driverBearing,
     this.inventory = const [],
     this.stops = const [],
   });
+
+  /// Returns the Firebase Auth UID / `drivers_public` doc ID of the actual driver operating the truck.
+  /// For corporate fleet trips, this resolves to `fleet_{assignedDriverId}` instead of the company owner UID.
+  String? get liveTelemetryUid {
+    final cleanAssignedDriver = (assignedDriverId ?? '').trim();
+    final cleanDriver = (driverId ?? '').trim();
+    final cleanCompany = (companyId ?? '').trim();
+    if (cleanAssignedDriver.isNotEmpty &&
+        (cleanAssignedDriver != cleanDriver || (cleanCompany.isNotEmpty && cleanDriver == cleanCompany))) {
+      return cleanAssignedDriver.startsWith('fleet_')
+          ? cleanAssignedDriver
+          : 'fleet_$cleanAssignedDriver';
+    }
+    return cleanDriver.isNotEmpty ? cleanDriver : null;
+  }
+
+  /// Returns the primary Firebase Realtime Database path streaming this booking's assigned truck GPS.
+  String? get liveRtdbPath {
+    final cleanCompany = (companyId ?? '').trim();
+    final cleanTruck = (assignedTruckId ?? '').trim();
+    if (cleanCompany.isNotEmpty && cleanTruck.isNotEmpty) {
+      return 'fleet_live/$cleanCompany/$cleanTruck';
+    }
+    final uid = liveTelemetryUid;
+    if (uid != null && uid.isNotEmpty) {
+      return 'drivers_live/$uid';
+    }
+    return null;
+  }
 
   bool get isPaidOnline =>
       paidOnline ||
@@ -457,6 +502,13 @@ class BookingModel {
         vehicleModel: data['vehicleModel'],
         driverRating: (data['driverRating'] ?? 0.0).toDouble(),
         chatSessionId: data['chatSessionId']?.toString(),
+        companyId: data['companyId']?.toString(),
+        companyName: data['companyName']?.toString(),
+        assignedDriverId: data['assignedDriverId']?.toString(),
+        assignedTruckId: data['assignedTruckId']?.toString(),
+        driverLocation: data['driverLocation'] is GeoPoint ? data['driverLocation'] as GeoPoint : null,
+        driverHeading: (data['driverHeading'] as num?)?.toDouble(),
+        driverBearing: (data['driverBearing'] as num?)?.toDouble(),
         inventory: (data['inventory'] as List<dynamic>?)?.map((e) => Map<String, dynamic>.from(e)).toList() ?? [],
         stops: (data['stops'] as List<dynamic>?)?.map((e) => Map<String, dynamic>.from(e)).toList() ?? [],
       );

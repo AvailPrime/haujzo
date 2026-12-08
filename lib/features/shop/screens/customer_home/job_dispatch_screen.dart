@@ -33,6 +33,7 @@ class JobDispatchScreen extends StatelessWidget {
             if (controller.editingBookingId.value.isNotEmpty) {
               controller.resetForm();
             }
+            controller.ensureHomeMapReady();
           }
         },
         child: Scaffold(
@@ -48,6 +49,7 @@ class JobDispatchScreen extends StatelessWidget {
                     if (controller.editingBookingId.value.isNotEmpty) {
                       controller.resetForm();
                     }
+                    controller.ensureHomeMapReady();
                     if (Get.isRegistered<NavigationController>() &&
                         NavigationController.instance.subScreen.value != null) {
                       NavigationController.instance.closeSubScreen();
@@ -305,7 +307,9 @@ class JobDispatchScreen extends StatelessWidget {
                   zoom: 14,
                 ),
                 onMapCreated: controller.onMapCreated,
-                markers: controller.markers.toSet(),
+                markers: controller.markers
+                    .where((m) => !m.markerId.value.startsWith('driver_truck_'))
+                    .toSet(),
                 polylines: controller.polylines.toSet(),
                 zoomControlsEnabled: false,
                 myLocationButtonEnabled: false,

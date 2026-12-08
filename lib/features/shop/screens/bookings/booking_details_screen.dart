@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_database/firebase_database.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -53,6 +54,8 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
   late BookingModel _currentBooking;
   StreamSubscription<BookingModel>? _bookingSub;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _driverLocationSub;
+  StreamSubscription<DatabaseEvent>? _rtdbDriverLocationSub;
+  String? _activeTrackingKey;
 
   final Set<Marker> _markers = {};
   final Set<Polyline> _polylines = {};
@@ -101,12 +104,23 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
     _bookingSub?.cancel();
     _bookingSub = BookingRepository.instance.getBookingStream(widget.booking.id).listen((updated) {
       if (mounted) {
-        final driverIdChanged = updated.driverId != _currentBooking.driverId;
+        final trackingChanged = updated.driverId != _currentBooking.driverId ||
+            updated.assignedDriverId != _currentBooking.assignedDriverId ||
+            updated.assignedTruckId != _currentBooking.assignedTruckId;
         final becameLoadedUnpaid = !_currentBooking.requiresOnlinePaymentPrompt && updated.requiresOnlinePaymentPrompt;
         setState(() {
           _currentBooking = updated;
+          if (updated.driverLocation != null &&
+              (updated.driverLocation!.latitude != 0 || updated.driverLocation!.longitude != 0)) {
+            _driverPos = LatLng(updated.driverLocation!.latitude, updated.driverLocation!.longitude);
+            _driverBearing = updated.driverHeading ?? updated.driverBearing ?? _driverBearing;
+            _lastDriverPos = _driverPos;
+          }
         });
-        if (driverIdChanged) {
+        if (_driverPos != null) {
+          _updateDriverMarkerOnly();
+        }
+        if (trackingChanged) {
           _listenToDriverLocation();
         }
         if (becameLoadedUnpaid) {
@@ -195,54 +209,113 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
   }
 
   void _listenToDriverLocation() {
+    final rtdbPath = _currentBooking.liveRtdbPath ?? '';
+    final telemetryUid = _currentBooking.liveTelemetryUid ?? '';
+    final trackingKey = '$rtdbPath|$telemetryUid';
+    if (trackingKey == '|') return;
+    if (_activeTrackingKey == trackingKey &&
+        (_rtdbDriverLocationSub != null || _driverLocationSub != null)) {
+      return;
+    }
+
+    _activeTrackingKey = trackingKey;
     _driverLocationSub?.cancel();
-    final driverId = _currentBooking.driverId;
-    if (driverId == null || driverId.isEmpty) return;
+    _rtdbDriverLocationSub?.cancel();
 
-    _driverLocationSub = FirebaseFirestore.instance
-        .collection('drivers')
-        .doc(driverId)
-        .snapshots()
-        .listen((snapshot) {
-      if (snapshot.exists && snapshot.data() != null) {
-        final data = snapshot.data()!;
-        if (data['currentLocation'] is GeoPoint) {
-          final GeoPoint geo = data['currentLocation'] as GeoPoint;
-          final LatLng newPos = LatLng(geo.latitude, geo.longitude);
+    // Seed from booking.driverLocation if already populated
+    if (_currentBooking.driverLocation != null &&
+        (_currentBooking.driverLocation!.latitude != 0 || _currentBooking.driverLocation!.longitude != 0)) {
+      _driverPos = LatLng(_currentBooking.driverLocation!.latitude, _currentBooking.driverLocation!.longitude);
+      _driverBearing = _currentBooking.driverHeading ?? _currentBooking.driverBearing ?? _driverBearing;
+      _lastDriverPos = _driverPos;
+      _updateDriverMarkerOnly();
+    }
 
-          double newBearing = 0.0;
-          if (data['heading'] != null) {
-            newBearing = (data['heading'] as num).toDouble();
-          } else if (data['bearing'] != null) {
-            newBearing = (data['bearing'] as num).toDouble();
-          } else if (_lastDriverPos != null) {
-            if (_lastDriverPos!.latitude != newPos.latitude || _lastDriverPos!.longitude != newPos.longitude) {
-              newBearing = Geolocator.bearingBetween(
-                _lastDriverPos!.latitude, _lastDriverPos!.longitude,
-                newPos.latitude, newPos.longitude,
-              );
-            } else {
-              newBearing = _driverBearing;
+    // 1. Primary sub-50ms RTDB stream (`fleet_live/{companyId}/{truckId}` or `drivers_live/{uid}`)
+    if (rtdbPath.isNotEmpty) {
+      try {
+        _rtdbDriverLocationSub = FirebaseDatabase.instance.ref(rtdbPath).onValue.listen((event) {
+          final raw = event.snapshot.value;
+          if (raw is Map && mounted) {
+            final lat = (raw['lat'] as num?)?.toDouble();
+            final lng = (raw['lng'] as num?)?.toDouble();
+            if (lat != null && lng != null && lat != 0 && lng != 0) {
+              final newPos = LatLng(lat, lng);
+              double newBearing = (raw['heading'] as num?)?.toDouble() ??
+                  (raw['bearing'] as num?)?.toDouble() ??
+                  _driverBearing;
+              if (newBearing == 0.0 && _lastDriverPos != null &&
+                  (_lastDriverPos!.latitude != newPos.latitude || _lastDriverPos!.longitude != newPos.longitude)) {
+                newBearing = Geolocator.bearingBetween(
+                  _lastDriverPos!.latitude,
+                  _lastDriverPos!.longitude,
+                  newPos.latitude,
+                  newPos.longitude,
+                );
+              }
+              setState(() {
+                _driverPos = newPos;
+                _driverBearing = newBearing;
+                _lastDriverPos = newPos;
+              });
+              _updateDriverMarkerOnly();
             }
           }
+        });
+      } catch (_) {}
+    }
 
-          if (mounted) {
-            setState(() {
-              _driverPos = newPos;
-              _driverBearing = newBearing;
-              _lastDriverPos = newPos;
-            });
-            _updateDriverMarkerOnly();
+    // 2. Fallback Firestore non-PII public telemetry (`drivers_public/{telemetryUid}`)
+    if (telemetryUid.isNotEmpty) {
+      _driverLocationSub = FirebaseFirestore.instance
+          .collection('drivers_public')
+          .doc(telemetryUid)
+          .snapshots()
+          .listen((snapshot) {
+        if (snapshot.exists && snapshot.data() != null) {
+          final data = snapshot.data()!;
+          if (data['currentLocation'] is GeoPoint) {
+            final GeoPoint geo = data['currentLocation'] as GeoPoint;
+            if (geo.latitude == 0 && geo.longitude == 0) return;
+            final LatLng newPos = LatLng(geo.latitude, geo.longitude);
+
+            double newBearing = 0.0;
+            if (data['heading'] != null) {
+              newBearing = (data['heading'] as num).toDouble();
+            } else if (data['bearing'] != null) {
+              newBearing = (data['bearing'] as num).toDouble();
+            } else if (_lastDriverPos != null) {
+              if (_lastDriverPos!.latitude != newPos.latitude || _lastDriverPos!.longitude != newPos.longitude) {
+                newBearing = Geolocator.bearingBetween(
+                  _lastDriverPos!.latitude,
+                  _lastDriverPos!.longitude,
+                  newPos.latitude,
+                  newPos.longitude,
+                );
+              } else {
+                newBearing = _driverBearing;
+              }
+            }
+
+            if (mounted) {
+              setState(() {
+                _driverPos = newPos;
+                _driverBearing = newBearing;
+                _lastDriverPos = newPos;
+              });
+              _updateDriverMarkerOnly();
+            }
           }
         }
-      }
-    });
+      }, onError: (_) {});
+    }
   }
 
   @override
   void dispose() {
     _bookingSub?.cancel();
     _driverLocationSub?.cancel();
+    _rtdbDriverLocationSub?.cancel();
     super.dispose();
   }
 

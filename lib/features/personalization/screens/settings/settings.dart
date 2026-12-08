@@ -640,7 +640,7 @@ class SettingsScreen extends StatelessWidget {
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              'HAUJZO LOGISTICS NETWORK • v1.0.3',
+                              'HAUJZO LOGISTICS NETWORK • v1.0.4',
                               style: TextStyle(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w800,

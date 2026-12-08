@@ -55,7 +55,7 @@ class CustomerHomeScreen extends StatelessWidget {
                 zoom: 15,
               ),
               onMapCreated: controller.onHomeMapCreated,
-              myLocationEnabled: true,
+              myLocationEnabled: controller.hasLocationPermission.value,
               myLocationButtonEnabled: false,
               zoomControlsEnabled: false,
               mapType: controller.mapType.value,

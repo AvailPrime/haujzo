@@ -4,7 +4,9 @@ import 'dart:ui' as ui;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
@@ -39,7 +41,7 @@ import 'package:truck_booking/data/repositories/address/address_repository.dart'
 import 'package:truck_booking/utils/notifications/trip_payment_alert_service.dart';
 import 'package:truck_booking/features/shop/models/suggested_pickup_spot_model.dart';
 
-class CustomerHomeController extends GetxController {
+class CustomerHomeController extends GetxController with WidgetsBindingObserver {
   static CustomerHomeController get instance => Get.find();
 
   /// Gatekeeper: Checks if shipper has completed Didit verification AND received Admin approval
@@ -391,11 +393,16 @@ class CustomerHomeController extends GetxController {
 
   GoogleMapController? mapController;
   GoogleMapController? homeMapController;
+  final RxBool hasLocationPermission = false.obs;
   
+  StreamSubscription<User?>? _authStateSubscription;
+  StreamSubscription<List<BookingModel>>? _globalStatsSubscription;
   StreamSubscription<BookingModel>? _jobSubscription;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _driverLocationSubscription;
   StreamSubscription<DatabaseEvent>? _rtdbDriverLocationSubscription;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _nearbyDriversSubscription;
+  Timer? _driversRetryTimer;
+  int _truckMarkerRenderGen = 0;
 
   final Rx<LatLng?> driverLocation = Rx<LatLng?>(null);
   final RxList<DriverModel> availableDrivers = <DriverModel>[].obs;
@@ -416,7 +423,7 @@ class CustomerHomeController extends GetxController {
   @override
   void onInit() {
     super.onInit();
-    _listenToPricingConfig();
+    WidgetsBinding.instance.addObserver(this);
     ever(selectedContainerSize, (String val) {
       if (val.isEmpty) {
         containerSizeDisplayController.clear();
@@ -429,10 +436,37 @@ class CustomerHomeController extends GetxController {
     });
     _loadCustomMarkers();
     loadCustomMarkerIcons();
-    _determinePosition();
     _listenToPricingConfig();
-    _listenToGlobalStats();
-    _listenToOnlineDrivers();
+    _determinePosition();
+
+    // Bind authenticated real-time streams to Firebase Auth state so streams
+    // never die permanently with PERMISSION_DENIED when initialized before login.
+    _authStateSubscription = FirebaseAuth.instance.authStateChanges().listen((user) {
+      if (user != null) {
+        _listenToGlobalStats();
+        _listenToOnlineDrivers();
+        _determinePosition(
+          animateCamera: selectedJobOnMap.value == null &&
+              (pickupLocation.value == null || destinationLocation.value == null),
+        );
+      } else {
+        _driversRetryTimer?.cancel();
+        _driversRetryTimer = null;
+        _nearbyDriversSubscription?.cancel();
+        _nearbyDriversSubscription = null;
+        _globalStatsSubscription?.cancel();
+        _globalStatsSubscription = null;
+        availableDrivers.clear();
+        driverLastPositions.clear();
+        driverRotations.clear();
+        markers.removeWhere((m) => m.markerId.value.startsWith('driver_truck_'));
+      }
+    });
+
+    if (FirebaseAuth.instance.currentUser != null) {
+      _listenToGlobalStats();
+      _listenToOnlineDrivers();
+    }
   }
 
   void _listenToPricingConfig() {
@@ -465,9 +499,12 @@ class CustomerHomeController extends GetxController {
   }
 
   void _listenToGlobalStats() {
+    _globalStatsSubscription?.cancel();
+    _globalStatsSubscription = null;
+    if (FirebaseAuth.instance.currentUser == null) return;
     try {
       if (Get.isRegistered<BookingRepository>()) {
-        BookingRepository.instance.getUserBookingsStream().listen((bookings) {
+        _globalStatsSubscription = BookingRepository.instance.getUserBookingsStream().listen((bookings) {
           activeJobsCount.value = bookings.where((b) => ['confirmed', 'pickedUp', 'inTransit'].contains(b.status)).length;
           totalTonsShipped.value = bookings.where((b) => b.status == 'delivered').fold(0.0, (prev, b) => prev + b.weight);
 
@@ -478,6 +515,8 @@ class CustomerHomeController extends GetxController {
               break;
             }
           }
+        }, onError: (e) {
+          debugPrint("CustomerHomeController: Global stats stream error: $e");
         });
       }
     } catch (e) {
@@ -1246,35 +1285,76 @@ class CustomerHomeController extends GetxController {
   }
 
   /// Retrieves user's live GPS coordinates, checking and requesting permissions if needed
-  Future<LatLng?> getCurrentLocation() async {
+  Future<LatLng?> getCurrentLocation({bool requestPermission = true}) async {
     try {
       final serviceEnabled = await Geolocator.isLocationServiceEnabled();
       if (!serviceEnabled) return currentPosition.value;
 
       var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
+      if (permission == LocationPermission.denied && requestPermission) {
         permission = await Geolocator.requestPermission();
-        if (permission == LocationPermission.denied) return currentPosition.value;
       }
-      if (permission == LocationPermission.deniedForever) return currentPosition.value;
 
-      final position = await Geolocator.getCurrentPosition();
-      final latLng = LatLng(position.latitude, position.longitude);
-      currentPosition.value = latLng;
-      return latLng;
+      final granted = permission == LocationPermission.whileInUse ||
+          permission == LocationPermission.always;
+      hasLocationPermission.value = granted;
+
+      if (!granted) return currentPosition.value;
+
+      // Fast initial fix using last known location so the map centers immediately
+      if (!kIsWeb && currentPosition.value == null) {
+        try {
+          final lastKnown = await Geolocator.getLastKnownPosition();
+          if (lastKnown != null && (lastKnown.latitude != 0.0 || lastKnown.longitude != 0.0)) {
+            currentPosition.value = LatLng(lastKnown.latitude, lastKnown.longitude);
+          }
+        } catch (_) {}
+      }
+
+      final position = await Geolocator.getCurrentPosition(
+        timeLimit: const Duration(seconds: 12),
+      );
+      if (position.latitude != 0.0 || position.longitude != 0.0) {
+        final latLng = LatLng(position.latitude, position.longitude);
+        currentPosition.value = latLng;
+        return latLng;
+      }
+      return currentPosition.value;
     } catch (e) {
       debugPrint('CustomerHomeController getCurrentLocation error: $e');
       return currentPosition.value;
     }
   }
 
-  Future<void> _determinePosition() async {
-    final pos = await getCurrentLocation();
-    if (pos == null) return;
-    
-    if (homeMapController != null && currentPosition.value != null) {
+  Future<void> _determinePosition({bool animateCamera = true}) async {
+    // Center immediately if we already have a cached position
+    if (animateCamera && homeMapController != null && currentPosition.value != null) {
       _safeAnimateCamera(homeMapController, CameraUpdate.newLatLngZoom(currentPosition.value!, 15));
     }
+
+    final pos = await getCurrentLocation();
+    if (pos == null) return;
+
+    if (animateCamera &&
+        homeMapController != null &&
+        selectedJobOnMap.value == null &&
+        (pickupLocation.value == null || destinationLocation.value == null)) {
+      _safeAnimateCamera(homeMapController, CameraUpdate.newLatLngZoom(pos, 15));
+    }
+  }
+
+  /// Ensures online truck markers and user's current location are actively synced
+  /// whenever the Home map loads or the user navigates back to it.
+  void ensureHomeMapReady() {
+    if (FirebaseAuth.instance.currentUser != null && _nearbyDriversSubscription == null) {
+      _listenToOnlineDrivers();
+    }
+    if (selectedJobOnMap.value == null) {
+      _updateHomeMapTruckMarkers();
+    }
+    final bool shouldAnimateToUser = selectedJobOnMap.value == null &&
+        (pickupLocation.value == null || destinationLocation.value == null);
+    _determinePosition(animateCamera: shouldAnimateToUser);
   }
 
   /// Geocode an address string into LatLng
@@ -1341,11 +1421,14 @@ class CustomerHomeController extends GetxController {
     homeMapController = controller;
     mapController = controller;
     AvailMapStyles.applyThemeStyle(controller, Get.isDarkMode);
-    if (pickupLocation.value != null && destinationLocation.value != null) {
+    if (selectedJobOnMap.value != null) {
+      drawRouteForActiveJob(selectedJobOnMap.value!);
+    } else if (pickupLocation.value != null && destinationLocation.value != null) {
       drawRoute();
     } else if (currentPosition.value != null) {
       _safeAnimateCamera(homeMapController, CameraUpdate.newLatLngZoom(currentPosition.value!, 15));
     }
+    ensureHomeMapReady();
   }
 
   void onMapCreated(GoogleMapController controller) {
@@ -1823,7 +1906,7 @@ class CustomerHomeController extends GetxController {
     mapType.value = mapType.value == MapType.normal ? MapType.hybrid : MapType.normal;
   }
 
-  void recenterToCurrentLocation() {
+  Future<void> recenterToCurrentLocation() async {
     if (selectedJobOnMap.value != null && pickupLocation.value != null && destinationLocation.value != null) {
       final List<LatLng> fitPoints = [pickupLocation.value!, destinationLocation.value!];
       if (driverLocation.value != null) fitPoints.add(driverLocation.value!);
@@ -1845,9 +1928,17 @@ class CustomerHomeController extends GetxController {
         northeast: LatLng(maxLat + 0.005, maxLng + 0.005),
       );
       _safeAnimateCamera(homeMapController ?? mapController, CameraUpdate.newLatLngBounds(bounds, 80));
-    } else if (currentPosition.value != null) {
-      _safeAnimateCamera(homeMapController ?? mapController, CameraUpdate.newLatLngZoom(currentPosition.value!, 15));
-      AvailLoaders.customToast(message: 'Centered on current location');
+    } else {
+      final target = currentPosition.value ?? await getCurrentLocation();
+      if (target != null) {
+        _safeAnimateCamera(homeMapController ?? mapController, CameraUpdate.newLatLngZoom(target, 15));
+        AvailLoaders.customToast(message: 'Centered on current location');
+      } else {
+        AvailLoaders.warningSnackBar(
+          title: 'Location Unavailable',
+          message: 'Please enable GPS and grant location permission to center on your location.',
+        );
+      }
     }
   }
 
@@ -1874,12 +1965,23 @@ class CustomerHomeController extends GetxController {
     
     // Start Real-time listener for this manifest
     _jobSubscription?.cancel();
+    _activeDriverTrackingKey = null;
     if (booking.id.trim().isNotEmpty) {
       _jobSubscription = BookingRepository.instance.getBookingStream(booking.id).listen((updatedJob) {
         selectedJobOnMap.value = updatedJob;
 
-        if (updatedJob.driverId != null && updatedJob.driverId!.isNotEmpty) {
-          _listenToDriverLocation(updatedJob.driverId!);
+        if (updatedJob.driverLocation != null &&
+            (updatedJob.driverLocation!.latitude != 0 || updatedJob.driverLocation!.longitude != 0)) {
+          final newPos = LatLng(updatedJob.driverLocation!.latitude, updatedJob.driverLocation!.longitude);
+          final newBearing = updatedJob.driverHeading ?? updatedJob.driverBearing ?? _activeDriverBearing;
+          _lastActiveDriverPos = newPos;
+          _activeDriverBearing = newBearing;
+          driverLocation.value = newPos;
+          _updateDriverMarkerOnly(newPos, newBearing);
+        }
+
+        if ((updatedJob.liveRtdbPath ?? '').isNotEmpty || (updatedJob.liveTelemetryUid ?? '').isNotEmpty) {
+          _listenToDriverLocation(updatedJob);
         }
 
         if (updatedJob.requiresOnlinePaymentPrompt) {
@@ -1893,8 +1995,18 @@ class CustomerHomeController extends GetxController {
       });
     }
 
-    if (booking.driverId != null && booking.driverId!.isNotEmpty) {
-      _listenToDriverLocation(booking.driverId!);
+    if (booking.driverLocation != null &&
+        (booking.driverLocation!.latitude != 0 || booking.driverLocation!.longitude != 0)) {
+      final newPos = LatLng(booking.driverLocation!.latitude, booking.driverLocation!.longitude);
+      final newBearing = booking.driverHeading ?? booking.driverBearing ?? _activeDriverBearing;
+      _lastActiveDriverPos = newPos;
+      _activeDriverBearing = newBearing;
+      driverLocation.value = newPos;
+      _updateDriverMarkerOnly(newPos, newBearing);
+    }
+
+    if ((booking.liveRtdbPath ?? '').isNotEmpty || (booking.liveTelemetryUid ?? '').isNotEmpty) {
+      _listenToDriverLocation(booking);
     }
 
     // Ensure we are using the home map controller for tracking on the home screen
@@ -1973,23 +2085,82 @@ class CustomerHomeController extends GetxController {
     }
   }
 
-  void _listenToDriverLocation(String driverId) {
+  String? _activeDriverTrackingKey;
+
+  void _listenToDriverLocation(BookingModel booking) {
+    final rtdbPath = booking.liveRtdbPath ?? '';
+    final telemetryUid = booking.liveTelemetryUid ?? '';
+    final trackingKey = '$rtdbPath|$telemetryUid';
+    if (trackingKey == '|') return;
+    if (_activeDriverTrackingKey == trackingKey &&
+        (_rtdbDriverLocationSubscription != null || _driverLocationSubscription != null)) {
+      return;
+    }
+
+    _activeDriverTrackingKey = trackingKey;
     _driverLocationSubscription?.cancel();
     _rtdbDriverLocationSubscription?.cancel();
-    if (driverId.isEmpty) return;
 
     // 1. High-Speed Sub-50ms Stream from Firebase Realtime Database
-    try {
-      final rtdbRef = FirebaseDatabase.instance.ref('drivers_live/$driverId');
-      _rtdbDriverLocationSubscription = rtdbRef.onValue.listen((event) async {
-        if (event.snapshot.exists && event.snapshot.value != null) {
-          final Map<dynamic, dynamic> data = event.snapshot.value as Map<dynamic, dynamic>;
-          final double? lat = (data['lat'] as num?)?.toDouble();
-          final double? lng = (data['lng'] as num?)?.toDouble();
+    // Resolves to `fleet_live/{companyId}/{assignedTruckId}` for fleet trucks or `drivers_live/{uid}` for solo drivers
+    if (rtdbPath.isNotEmpty) {
+      try {
+        final rtdbRef = FirebaseDatabase.instance.ref(rtdbPath);
+        _rtdbDriverLocationSubscription = rtdbRef.onValue.listen((event) async {
+          if (event.snapshot.exists && event.snapshot.value != null) {
+            final Map<dynamic, dynamic> data = event.snapshot.value as Map<dynamic, dynamic>;
+            final double? lat = (data['lat'] as num?)?.toDouble();
+            final double? lng = (data['lng'] as num?)?.toDouble();
 
-          if (lat != null && lng != null) {
-            final LatLng newPos = LatLng(lat, lng);
-            final double newBearing = (data['heading'] as num?)?.toDouble() ?? (data['bearing'] as num?)?.toDouble() ?? _activeDriverBearing;
+            if (lat != null && lng != null && lat != 0 && lng != 0) {
+              final LatLng newPos = LatLng(lat, lng);
+              final double newBearing = (data['heading'] as num?)?.toDouble() ??
+                  (data['bearing'] as num?)?.toDouble() ??
+                  _activeDriverBearing;
+
+              _lastActiveDriverPos = newPos;
+              _activeDriverBearing = newBearing;
+              driverLocation.value = newPos;
+
+              await _updateDriverMarkerOnly(newPos, newBearing);
+            }
+          }
+        });
+      } catch (_) {}
+    }
+
+    // 2. Fallback to Cloud Firestore Non-PII Public Telemetry (`drivers_public/{telemetryUid}`)
+    if (telemetryUid.isNotEmpty) {
+      _driverLocationSubscription = FirebaseFirestore.instance
+          .collection('drivers_public')
+          .doc(telemetryUid)
+          .snapshots()
+          .listen((snapshot) async {
+        if (snapshot.exists && snapshot.data() != null) {
+          final data = snapshot.data()!;
+          if (data['currentLocation'] is GeoPoint) {
+            final GeoPoint geo = data['currentLocation'] as GeoPoint;
+            if (geo.latitude == 0 && geo.longitude == 0) return;
+            final LatLng newPos = LatLng(geo.latitude, geo.longitude);
+
+            double newBearing = 0.0;
+            if (data['heading'] != null) {
+              newBearing = (data['heading'] as num).toDouble();
+            } else if (data['bearing'] != null) {
+              newBearing = (data['bearing'] as num).toDouble();
+            } else if (_lastActiveDriverPos != null) {
+              if (_lastActiveDriverPos!.latitude != newPos.latitude ||
+                  _lastActiveDriverPos!.longitude != newPos.longitude) {
+                newBearing = Geolocator.bearingBetween(
+                  _lastActiveDriverPos!.latitude,
+                  _lastActiveDriverPos!.longitude,
+                  newPos.latitude,
+                  newPos.longitude,
+                );
+              } else {
+                newBearing = _activeDriverBearing;
+              }
+            }
 
             _lastActiveDriverPos = newPos;
             _activeDriverBearing = newBearing;
@@ -1998,104 +2169,94 @@ class CustomerHomeController extends GetxController {
             await _updateDriverMarkerOnly(newPos, newBearing);
           }
         }
-      });
-    } catch (_) {}
-
-    // 2. Fallback to Cloud Firestore Document Listener
-    _driverLocationSubscription = FirebaseFirestore.instance
-        .collection('drivers')
-        .doc(driverId)
-        .snapshots()
-        .listen((snapshot) async {
-      if (snapshot.exists && snapshot.data() != null) {
-        final data = snapshot.data()!;
-        if (data['currentLocation'] is GeoPoint) {
-          final GeoPoint geo = data['currentLocation'] as GeoPoint;
-          final LatLng newPos = LatLng(geo.latitude, geo.longitude);
-
-          double newBearing = 0.0;
-          if (data['heading'] != null) {
-            newBearing = (data['heading'] as num).toDouble();
-          } else if (data['bearing'] != null) {
-            newBearing = (data['bearing'] as num).toDouble();
-          } else if (_lastActiveDriverPos != null) {
-            if (_lastActiveDriverPos!.latitude != newPos.latitude || _lastActiveDriverPos!.longitude != newPos.longitude) {
-              newBearing = Geolocator.bearingBetween(
-                _lastActiveDriverPos!.latitude, _lastActiveDriverPos!.longitude,
-                newPos.latitude, newPos.longitude,
-              );
-            } else {
-              newBearing = _activeDriverBearing;
-            }
-          }
-
-          _lastActiveDriverPos = newPos;
-          _activeDriverBearing = newBearing;
-          driverLocation.value = newPos;
-
-          await _updateDriverMarkerOnly(newPos, newBearing);
-        }
-      }
-    });
+      }, onError: (_) {});
+    }
   }
 
   void _listenToOnlineDrivers() {
+    _driversRetryTimer?.cancel();
+    _driversRetryTimer = null;
     _nearbyDriversSubscription?.cancel();
+    _nearbyDriversSubscription = null;
+
+    if (FirebaseAuth.instance.currentUser == null) return;
+
     _nearbyDriversSubscription = FirebaseFirestore.instance
-        .collection('drivers')
+        .collection('drivers_public')
         .snapshots()
         .listen((snapshot) {
       final docs = snapshot.docs;
       final List<DriverModel> drivers = docs
           .map((doc) => DriverModel.fromSnapshot(doc))
-          .where((driver) => driver.status != 'offline' && driver.currentLocation != null)
+          .where((driver) =>
+              driver.status != 'offline' &&
+              driver.status != 'suspended' &&
+              driver.accountType.toLowerCase() != 'business' &&
+              driver.currentLocation != null)
           .toList();
 
       availableDrivers.assignAll(drivers);
       _updateHomeMapTruckMarkers();
+    }, onError: (e) {
+      debugPrint('CustomerHomeController: Online drivers stream error: $e');
+      _nearbyDriversSubscription?.cancel();
+      _nearbyDriversSubscription = null;
+      // Automatically retry after a brief delay if still authenticated
+      if (FirebaseAuth.instance.currentUser != null) {
+        _driversRetryTimer?.cancel();
+        _driversRetryTimer = Timer(const Duration(seconds: 4), () {
+          if (FirebaseAuth.instance.currentUser != null && _nearbyDriversSubscription == null) {
+            _listenToOnlineDrivers();
+          }
+        });
+      }
     });
   }
 
   Future<void> _updateHomeMapTruckMarkers() async {
     if (selectedJobOnMap.value != null) return;
 
+    final int renderGen = ++_truckMarkerRenderGen;
     final Map<String, Marker> updatedMarkers = {};
 
     for (var m in markers) {
-      if (['pickup', 'destination'].contains(m.markerId.value) || m.markerId.value.startsWith('stop_')) {
-        updatedMarkers[m.markerId.value] = m;
+      final id = m.markerId.value;
+      if (id == 'pickup' ||
+          id == 'destination' ||
+          id.startsWith('stop_') ||
+          id.startsWith('route_badge_')) {
+        updatedMarkers[id] = m;
       }
     }
 
-    final String targetTruck = selectedTruckType.value.toLowerCase().trim();
+    final List<DriverModel> snapshotDrivers = List<DriverModel>.from(availableDrivers);
 
-    for (var driver in availableDrivers) {
+    for (var driver in snapshotDrivers) {
       if (driver.currentLocation == null) continue;
 
       final driverPos = LatLng(driver.currentLocation!.latitude, driver.currentLocation!.longitude);
       final oldPos = driverLastPositions[driver.id];
-      double bearing = driverRotations[driver.id] ?? 0.0;
+      double bearing = driver.heading ?? driverRotations[driver.id] ?? 0.0;
 
       if (oldPos != null && (oldPos.latitude != driverPos.latitude || oldPos.longitude != driverPos.longitude)) {
         bearing = Geolocator.bearingBetween(
           oldPos.latitude, oldPos.longitude,
           driverPos.latitude, driverPos.longitude,
         );
-        driverRotations[driver.id] = bearing;
       }
+      driverRotations[driver.id] = bearing;
       driverLastPositions[driver.id] = driverPos;
 
-      final driverVehicle = driver.vehicleType.toLowerCase().trim();
-      final isMatching = targetTruck.isEmpty || driverVehicle.contains(targetTruck) || targetTruck.contains(driverVehicle);
-
-      final Color cabColor = isMatching ? const Color(0xFF10B981) : const Color(0xFFF59E0B);
       final String label = driver.vehicleType.isNotEmpty ? driver.vehicleType : 'Truck';
 
       final truckIcon = await getCachedTopDownTruckMarker(
         containerColor: const Color(0xFF0F172A),
-        cabColor: cabColor,
+        cabColor: const Color(0xFF10B981),
         label: label,
       );
+
+      // Bail out if a newer render started or an active job took over the map
+      if (renderGen != _truckMarkerRenderGen || selectedJobOnMap.value != null) return;
 
       updatedMarkers['driver_truck_${driver.id}'] = Marker(
         markerId: MarkerId('driver_truck_${driver.id}'),
@@ -2104,113 +2265,12 @@ class CustomerHomeController extends GetxController {
         flat: true,
         anchor: const Offset(0.5, 0.5),
         icon: truckIcon,
-        infoWindow: InfoWindow(
-          title: driver.fullName.isNotEmpty ? driver.fullName : 'Verified Driver',
-          snippet: '${driver.vehicleType.toUpperCase()} • ${driver.licensePlate}',
-        ),
-        onTap: () => showTruckDetailsBottomSheet(driver),
+        consumeTapEvents: true,
       );
     }
 
+    if (renderGen != _truckMarkerRenderGen || selectedJobOnMap.value != null) return;
     markers.assignAll(updatedMarkers.values.toSet());
-  }
-
-  void showTruckDetailsBottomSheet(DriverModel driver) {
-    HapticFeedback.selectionClick();
-    final LatLng driverPos = LatLng(driver.currentLocation!.latitude, driver.currentLocation!.longitude);
-
-    String distanceStr = '';
-    if (pickupLocation.value != null) {
-      final double distMeters = Geolocator.distanceBetween(
-        pickupLocation.value!.latitude, pickupLocation.value!.longitude,
-        driverPos.latitude, driverPos.longitude,
-      );
-      final double distKm = distMeters / 1000;
-      distanceStr = '${distKm.toStringAsFixed(1)} KM away from Pickup';
-    }
-
-    Get.bottomSheet(
-      Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: Get.isDarkMode ? AvailColors.dark : Colors.white,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.15), blurRadius: 20)],
-        ),
-        child: SafeArea(
-          top: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(width: 40, height: 4, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(2))),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Container(
-                    width: 50, height: 50,
-                    decoration: BoxDecoration(
-                      color: AvailColors.primary.withValues(alpha: 0.1),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(Iconsax.truck_fast, color: AvailColors.primary, size: 28),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          driver.fullName.isNotEmpty ? driver.fullName : 'Verified Freight Driver',
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${driver.vehicleType.toUpperCase()} ${driver.licensePlate.isNotEmpty ? "• ${driver.licensePlate}" : ""}',
-                          style: const TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.w600),
-                        ),
-                        if (distanceStr.isNotEmpty)
-                          Text(distanceStr, style: const TextStyle(fontSize: 11, color: Colors.green, fontWeight: FontWeight.bold)),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(color: Colors.green.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(20)),
-                    child: const Row(
-                      children: [
-                        Icon(Icons.circle, size: 8, color: Colors.green),
-                        SizedBox(width: 4),
-                        Text('AVAILABLE', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.green)),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 20),
-              ElevatedButton(
-                onPressed: () {
-                  Get.back();
-                  if (driver.vehicleType.isNotEmpty) {
-                    selectedTruckType.value = driver.vehicleType;
-                  }
-                  drawRoute();
-                  AvailLoaders.successSnackBar(
-                    title: 'Truck Selected',
-                    message: 'Configured job for ${driver.fullName}\'s ${driver.vehicleType.toUpperCase()}.',
-                  );
-                },
-                style: ElevatedButton.styleFrom(
-                  minimumSize: const Size(double.infinity, 50),
-                  backgroundColor: AvailColors.primary,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-                child: const Text('SELECT THIS TRUCK FOR FREIGHT JOB', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 
   void clearMapTracking() {
@@ -2218,6 +2278,8 @@ class CustomerHomeController extends GetxController {
     _jobSubscription = null;
     _driverLocationSubscription?.cancel();
     _driverLocationSubscription = null;
+    _rtdbDriverLocationSubscription?.cancel();
+    _rtdbDriverLocationSubscription = null;
     driverLocation.value = null;
     selectedJobOnMap.value = null;
     polylines.clear();
@@ -2228,14 +2290,27 @@ class CustomerHomeController extends GetxController {
       pickupLocation.value = currentPosition.value;
       _safeAnimateCamera(homeMapController ?? mapController, CameraUpdate.newLatLngZoom(currentPosition.value!, 15));
     }
+    ensureHomeMapReady();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      ensureHomeMapReady();
+    }
   }
 
   @override
   void onClose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _authStateSubscription?.cancel();
+    _globalStatsSubscription?.cancel();
     _pricingConfigSubscription?.cancel();
     _jobSubscription?.cancel();
     _driverLocationSubscription?.cancel();
+    _rtdbDriverLocationSubscription?.cancel();
     _nearbyDriversSubscription?.cancel();
+    _driversRetryTimer?.cancel();
     loadDescriptionController.dispose();
     senderNameController.dispose();
     senderPhoneController.dispose();
