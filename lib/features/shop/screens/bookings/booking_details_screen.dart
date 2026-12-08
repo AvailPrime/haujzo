@@ -135,7 +135,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
     if (_driverPos == null) return;
 
     final controller = CustomerHomeController.instance;
-    final double truckScale = _is3DFollowMode ? 0.53 : 0.54;
+    final double truckScale = _is3DFollowMode ? 0.44 : 0.38;
     final driverTruckIcon = await controller.getCachedTopDownTruckMarker(
       containerColor: const Color(0xFF0F172A),
       cabColor: const Color(0xFF0088FF),
@@ -372,7 +372,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
 
     // Add driver marker if live location available
     if (_driverPos != null) {
-      final double truckScale = _is3DFollowMode ? 0.53 : 0.44;
+      final double truckScale = _is3DFollowMode ? 0.44 : 0.38;
       final driverTruckIcon = await controller.getCachedTopDownTruckMarker(
         containerColor: const Color(0xFF0F172A),
         cabColor: const Color(0xFF0088FF),

@@ -786,7 +786,7 @@ class CustomerHomeController extends GetxController with WidgetsBindingObserver 
     Color cabColor = const Color(0xFF10B981),
     Color roofAccentColor = Colors.white,
     String label = '',
-    double scale = 0.55,
+    double scale = 0.40,
   }) async {
     final String key = '${containerColor.toARGB32()}_${cabColor.toARGB32()}_${roofAccentColor.toARGB32()}_${label}_$scale';
     if (_topDownTruckCache.containsKey(key)) {
@@ -808,7 +808,7 @@ class CustomerHomeController extends GetxController with WidgetsBindingObserver 
     Color cabColor = const Color(0xFF10B981),
     Color roofAccentColor = Colors.white,
     String label = '',
-    double scale = 0.44,
+    double scale = 0.40,
   }) async {
     const double pixelRatio = 3.0;
     const double logicalWidth = 56;
@@ -1005,7 +1005,7 @@ class CustomerHomeController extends GetxController with WidgetsBindingObserver 
       tagPainter.paint(canvas, Offset(cx - (tagPainter.width / 2), (cy + 12) - (tagPainter.height / 2)));
     }
 
-    final ui.Image image = await pictureRecorder.endRecording().toImage(width.toInt(), height.toInt());
+    final ui.Image image = await pictureRecorder.endRecording().toImage(width.round(), height.round());
     final ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
     if (byteData != null) {
       return BitmapDescriptor.bytes(
@@ -2021,7 +2021,7 @@ class CustomerHomeController extends GetxController with WidgetsBindingObserver 
     final booking = selectedJobOnMap.value;
     final String truckLabel = (booking != null && booking.truckType.isNotEmpty) ? booking.truckType : 'DRIVER';
 
-    final double truckScale = is3DFollowMode.value ? 0.53 : 0.44;
+    final double truckScale = is3DFollowMode.value ? 0.44 : 0.38;
     final driverTruckIcon = await getCachedTopDownTruckMarker(
       containerColor: const Color(0xFF0F172A),
       cabColor: const Color(0xFF0088FF),
@@ -2560,7 +2560,7 @@ Haujzo Logistics & Freight Dispatch
       }
       _lastActiveDriverPos = driverPos;
 
-      final double truckScale = is3DFollowMode.value ? 0.53 : 0.44;
+      final double truckScale = is3DFollowMode.value ? 0.44 : 0.38;
       final driverTruckIcon = await getCachedTopDownTruckMarker(
         containerColor: const Color(0xFF0F172A),
         cabColor: const Color(0xFF0088FF),
