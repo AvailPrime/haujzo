@@ -114,15 +114,4 @@ class PaymentRepository {
       print("❌ Error saving authorization: $e");
     }
   }
-
-  /// ================= HELPERS =================
-  int? _getExpMonth(String input) {
-    if (!input.contains('/')) return null;
-    return int.tryParse(input.split('/')[0]);
-  }
-
-  int? _getExpYear(String input) {
-    if (!input.contains('/')) return null;
-    return int.tryParse('20${input.split('/')[1]}');
-  }
 }

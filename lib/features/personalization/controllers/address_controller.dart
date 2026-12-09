@@ -12,7 +12,6 @@ import '../../../utils/constants/sizes.dart';
 import '../../../utils/popups/full_screen_loader.dart';
 import '../../../utils/constants/country_codes.dart';
 import '../../shop/models/address_model.dart';
-import '../screens/address/add_new_address.dart';
 import 'package:truck_booking/navigation_menu.dart';
 import '../../../routes/routes.dart';
 
@@ -249,7 +248,7 @@ class AddressController extends GetxController {
                           const SizedBox(height: AvailSizes.xs),
                       itemBuilder: (_, index) {
                         final address = addresses[index];
-                        final isSelected = currentSelected != null &&
+                        final isSelected = currentSelected.id.isNotEmpty &&
                             address.id == currentSelected.id;
 
                         return GestureDetector(
@@ -279,7 +278,7 @@ class AddressController extends GetxController {
                                 Radio<String>(
                                   value: address.id,
                                   groupValue:
-                                      currentSelected?.id, // 👈 reactive
+                                      currentSelected.id, // 👈 reactive
                                   onChanged: (_) => selectAddress(address),
                                   activeColor: AvailColors.primary,
                                 ),

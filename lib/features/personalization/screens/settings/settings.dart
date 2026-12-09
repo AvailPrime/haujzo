@@ -640,7 +640,7 @@ class SettingsScreen extends StatelessWidget {
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              'HAUJZO LOGISTICS NETWORK • v1.0.4',
+                              'HAUJZO LOGISTICS NETWORK • v1.0.5',
                               style: TextStyle(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w800,
@@ -908,107 +908,216 @@ void _showCurrencyPickerSheet(
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
+    showDragHandle: true,
     backgroundColor: dark ? const Color(0xFF132238) : Colors.white,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
     ),
-    builder: (sheetCtx) => SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 38,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade400,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'Select Display Currency',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-                color: dark ? Colors.white : const Color(0xFF0F172A),
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Default currency is Ghanaian Cedi (GHS). Change anytime to preview fares in another currency.',
-              style: TextStyle(
-                fontSize: 12,
-                color: dark ? Colors.grey.shade400 : const Color(0xFF64748B),
-              ),
-            ),
-            const SizedBox(height: 14),
-            Flexible(
-              child: Obx(
-                () => ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: locController.supportedCurrenciesList.length,
-                  separatorBuilder: (_, __) => Divider(
-                    height: 1,
-                    color: dark ? const Color(0xFF1E3A5F) : const Color(0xFFE2E8F0),
-                  ),
-                  itemBuilder: (_, index) {
-                    final item = locController.supportedCurrenciesList[index];
-                    final code = item['name']!;
-                    final sym = item['symbol']!;
-                    final label = item['label']!;
-                    final isSelected = locController.selectedCurrency.value == code;
-
-                    return ListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      leading: Container(
-                        width: 48,
-                        alignment: Alignment.center,
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: isSelected
-                              ? AvailColors.primary
-                              : (dark ? Colors.white10 : Colors.grey.shade100),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          sym,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 13,
-                            color: isSelected ? Colors.white : AvailColors.primary,
-                          ),
-                        ),
-                      ),
-                      title: Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                          color: isSelected
-                              ? AvailColors.primary
-                              : (dark ? Colors.white : const Color(0xFF0F172A)),
-                        ),
-                      ),
-                      trailing: isSelected
-                          ? const Icon(Icons.check_circle, color: AvailColors.primary, size: 20)
-                          : null,
-                      onTap: () {
-                        locController.updateCurrency(code, sym);
-                        Navigator.of(sheetCtx).pop();
-                      },
-                    );
-                  },
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+    builder: (_) => _CurrencyPickerSheet(
+      locController: locController,
+      dark: dark,
     ),
   );
+}
+
+class _CurrencyPickerSheet extends StatefulWidget {
+  const _CurrencyPickerSheet({
+    required this.locController,
+    required this.dark,
+  });
+
+  final LocalizationController locController;
+  final bool dark;
+
+  @override
+  State<_CurrencyPickerSheet> createState() => _CurrencyPickerSheetState();
+}
+
+class _CurrencyPickerSheetState extends State<_CurrencyPickerSheet> {
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool dark = widget.dark;
+    final mediaQuery = MediaQuery.of(context);
+    final double keyboardInset = mediaQuery.viewInsets.bottom;
+    final double maxAvailable =
+        (mediaQuery.size.height - mediaQuery.padding.top - keyboardInset - 72)
+            .clamp(220.0, mediaQuery.size.height * 0.78);
+
+    final String q = _searchQuery.trim().toLowerCase();
+    final List<Map<String, String>> filteredCurrencies = q.isEmpty
+        ? widget.locController.supportedCurrenciesList
+        : widget.locController.supportedCurrenciesList.where((item) {
+            final code = item['name']!.toLowerCase();
+            final sym = item['symbol']!.toLowerCase();
+            final label = item['label']!.toLowerCase();
+            return code.contains(q) || sym.contains(q) || label.contains(q);
+          }).toList();
+
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + keyboardInset),
+        child: SizedBox(
+          height: maxAvailable,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Select Display Currency',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: dark ? Colors.white : const Color(0xFF0F172A),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: AvailColors.primary.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      '${filteredCurrencies.length} currencies',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: AvailColors.primary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Default currency is Ghanaian Cedi (GHS). Change anytime to preview fares in another currency.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: dark ? Colors.grey.shade400 : const Color(0xFF64748B),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _searchController,
+                onChanged: (value) => setState(() => _searchQuery = value),
+                style: TextStyle(
+                  fontSize: 13.5,
+                  color: dark ? Colors.white : const Color(0xFF0F172A),
+                ),
+                decoration: InputDecoration(
+                  hintText: 'Search currency (e.g. GHS, USD, Naira, Euro)...',
+                  hintStyle: TextStyle(
+                    fontSize: 13,
+                    color: dark ? Colors.grey.shade500 : const Color(0xFF94A3B8),
+                  ),
+                  prefixIcon: const Icon(Iconsax.search_normal, size: 18),
+                  suffixIcon: _searchQuery.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() => _searchQuery = '');
+                          },
+                        )
+                      : null,
+                  filled: true,
+                  fillColor: dark ? const Color(0xFF0C1829) : const Color(0xFFF1F5F9),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: filteredCurrencies.isEmpty
+                    ? Center(
+                        child: Text(
+                          'No matching currencies found',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: dark ? Colors.grey.shade400 : const Color(0xFF64748B),
+                          ),
+                        ),
+                      )
+                    : Obx(() {
+                        final selectedCode = widget.locController.selectedCurrency.value;
+                        return ListView.separated(
+                          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                          itemCount: filteredCurrencies.length,
+                          separatorBuilder: (_, __) => Divider(
+                            height: 1,
+                            color: dark ? const Color(0xFF1E3A5F) : const Color(0xFFE2E8F0),
+                          ),
+                          itemBuilder: (_, index) {
+                            final item = filteredCurrencies[index];
+                            final code = item['name']!;
+                            final sym = item['symbol']!;
+                            final label = item['label']!;
+                            final isSelected = selectedCode == code;
+
+                            return ListTile(
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              leading: Container(
+                                width: 56,
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: isSelected
+                                      ? AvailColors.primary
+                                      : (dark ? Colors.white10 : Colors.grey.shade100),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  sym,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12.5,
+                                    color: isSelected ? Colors.white : AvailColors.primary,
+                                  ),
+                                ),
+                              ),
+                              title: Text(
+                                label,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                                  color: isSelected
+                                      ? AvailColors.primary
+                                      : (dark ? Colors.white : const Color(0xFF0F172A)),
+                                ),
+                              ),
+                              trailing: isSelected
+                                  ? const Icon(Icons.check_circle, color: AvailColors.primary, size: 20)
+                                  : null,
+                              onTap: () {
+                                FocusScope.of(context).unfocus();
+                                widget.locController.updateCurrency(code, sym);
+                                Navigator.of(context).pop();
+                              },
+                            );
+                          },
+                        );
+                      }),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

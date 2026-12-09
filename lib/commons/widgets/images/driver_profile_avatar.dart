@@ -51,7 +51,7 @@ class DriverProfileAvatar extends StatelessWidget {
               userData?['profile_picture'] ??
               userData?['photoURL'])
           ?.toString()
-          ?.trim();
+          .trim();
 
       if (userPic != null && userPic.isNotEmpty && userPic.startsWith('http')) {
         _driverPhotoCache[cleanId] = userPic;
@@ -65,7 +65,7 @@ class DriverProfileAvatar extends StatelessWidget {
               driverData?['profile_picture'] ??
               driverData?['photoURL'])
           ?.toString()
-          ?.trim();
+          .trim();
 
       if (driverPic != null && driverPic.isNotEmpty && driverPic.startsWith('http')) {
         _driverPhotoCache[cleanId] = driverPic;
@@ -78,7 +78,7 @@ class DriverProfileAvatar extends StatelessWidget {
               pubData?['ProfilePicture'] ??
               pubData?['driverImage'])
           ?.toString()
-          ?.trim();
+          .trim();
 
       if (pubPic != null && pubPic.isNotEmpty && pubPic.startsWith('http')) {
         _driverPhotoCache[cleanId] = pubPic;

@@ -771,14 +771,6 @@ class CustomerHomeController extends GetxController with WidgetsBindingObserver 
     );
   }
 
-  Future<BitmapDescriptor> _buildDriverLocationMarker({String label = 'DRIVER'}) async {
-    return getCachedTopDownTruckMarker(
-      containerColor: const Color(0xFF0F172A),
-      cabColor: const Color(0xFF0088FF),
-      label: label,
-    );
-  }
-
   final Map<String, BitmapDescriptor> _topDownTruckCache = {};
 
   Future<BitmapDescriptor> getCachedTopDownTruckMarker({

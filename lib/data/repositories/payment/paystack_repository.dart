@@ -1,4 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
@@ -9,43 +8,12 @@ class PaystackRepository extends GetxController {
       Get.isRegistered<PaystackRepository>() ? Get.find<PaystackRepository>() : Get.put(PaystackRepository(), permanent: true);
 
   final FirebaseFunctions _functions = FirebaseFunctions.instance;
-  final FirebaseFirestore _db = FirebaseFirestore.instance;
 
   final Rx<PaystackModel> paystackConfig = PaystackModel.empty().obs;
 
-  @override
-  void onInit() {
-    super.onInit();
-    fetchPaystackConfig();
-  }
-
-  /// Fetch Paystack public key configuration from `app_settings/payment_gateway` in Firestore
+  /// Paystack gateway secrets live in `app_settings/payment_gateway` (admin-only per firestore.rules)
+  /// and are accessed server-side via Cloud Functions; public key is populated on initializeTransaction().
   Future<PaystackModel> fetchPaystackConfig() async {
-    try {
-      final doc = await _db.collection('app_settings').doc('payment_gateway').get();
-      if (doc.exists && doc.data() != null) {
-        final model = PaystackModel.fromMap(doc.data()!);
-        if (model.activeKey.isNotEmpty) {
-          paystackConfig.value = model;
-          if (kDebugMode) {
-            debugPrint('🟢 [PAYSTACK CONFIG] Loaded from app_settings/payment_gateway (isLive=${model.isLive})');
-          }
-          return model;
-        }
-      }
-
-      // Fallback: check top-level payment_gateway collection if present
-      final colSnap = await _db.collection('payment_gateway').limit(1).get();
-      if (colSnap.docs.isNotEmpty) {
-        final model = PaystackModel.fromMap(colSnap.docs.first.data());
-        paystackConfig.value = model;
-        return model;
-      }
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('⚠️ [PAYSTACK CONFIG] Could not read public key from Firestore: $e');
-      }
-    }
     return paystackConfig.value;
   }
 

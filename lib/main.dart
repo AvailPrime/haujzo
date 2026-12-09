@@ -34,87 +34,116 @@ void main() async {
   AvailSplashHelper.preserveSplash(widgetsBinding: widgetsBinding);
 
   /// -- Initialize Firebase
-  try {
-    await Firebase.initializeApp(
-      options: DefaultFirebaseOptions.currentPlatform,
-    );
-    debugPrint("Firebase Initialized Successfully");
-  } catch (e) {
-    debugPrint("Firebase Initialization Error: $e");
+  bool isFirebaseReady = Firebase.apps.isNotEmpty;
+  if (!isFirebaseReady) {
+    try {
+      await Firebase.initializeApp(
+        options: DefaultFirebaseOptions.currentPlatform,
+      );
+      isFirebaseReady = Firebase.apps.isNotEmpty;
+      debugPrint("Firebase Initialized Successfully");
+    } on FirebaseException catch (e) {
+      if (e.code == 'duplicate-app') {
+        isFirebaseReady = Firebase.apps.isNotEmpty;
+      } else {
+        debugPrint("Firebase Initialization Error: $e");
+      }
+    } catch (e) {
+      debugPrint("Firebase Initialization Error: $e");
+    }
   }
 
   /// -- Activate Firebase App Check immediately after Firebase initialization
   const String recaptchaSiteKey = '6LfjCCguAAAAABXw5_CmHQo9tWvyOqUbyICJdcUx';
 
-  try {
-    var appCheckActivated = false;
+  if (isFirebaseReady) {
+    try {
+      var appCheckActivated = false;
 
-    if (!kIsWeb &&
-        (defaultTargetPlatform == TargetPlatform.android ||
-            defaultTargetPlatform == TargetPlatform.iOS)) {
-      await FirebaseAppCheck.instance.activate(
-        providerAndroid: kReleaseMode
-            ? const AndroidPlayIntegrityProvider()
-            : const AndroidDebugProvider(),
-        providerApple: kReleaseMode
-            ? const AppleAppAttestWithDeviceCheckFallbackProvider()
-            : const AppleDebugProvider(),
-      );
-      appCheckActivated = true;
-    } else if (kIsWeb && recaptchaSiteKey.isNotEmpty) {
-      await FirebaseAppCheck.instance.activate(
-        providerWeb: ReCaptchaEnterpriseProvider(recaptchaSiteKey),
-      );
-      appCheckActivated = true;
-    }
+      if (!kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS)) {
+        await FirebaseAppCheck.instance.activate(
+          providerAndroid: kReleaseMode
+              ? const AndroidPlayIntegrityProvider()
+              : const AndroidDebugProvider(),
+          providerApple: kReleaseMode
+              ? const AppleAppAttestWithDeviceCheckFallbackProvider()
+              : const AppleDebugProvider(),
+        );
+        appCheckActivated = true;
+      } else if (kIsWeb && recaptchaSiteKey.isNotEmpty) {
+        await FirebaseAppCheck.instance.activate(
+          providerWeb: ReCaptchaEnterpriseProvider(recaptchaSiteKey),
+        );
+        appCheckActivated = true;
+      }
 
-    if (appCheckActivated) {
-      await FirebaseAppCheck.instance.setTokenAutoRefreshEnabled(true);
+      if (appCheckActivated) {
+        await FirebaseAppCheck.instance.setTokenAutoRefreshEnabled(true);
 
-      if (kDebugMode) {
-        try {
-          final token = await FirebaseAppCheck.instance.getToken();
-          debugPrint('--- FIREBASE APP CHECK TOKEN ---');
-          debugPrint('$token');
-          debugPrint(
-            'Register this debug token in Firebase Console > App Check > Apps > Manage Debug Tokens',
-          );
-          debugPrint('--------------------------------');
-        } catch (e) {
-          debugPrint('App Check Debug Token Error: $e');
+        if (kDebugMode) {
+          try {
+            final token = await FirebaseAppCheck.instance.getToken();
+            debugPrint('--- FIREBASE APP CHECK TOKEN ---');
+            debugPrint('$token');
+            debugPrint(
+              'Register this debug token in Firebase Console > App Check > Apps > Manage Debug Tokens',
+            );
+            debugPrint('--------------------------------');
+          } catch (e) {
+            debugPrint('App Check Debug Token Error: $e');
+          }
         }
       }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('Firebase App Check Activation Error: $e');
+      }
     }
-  } catch (e) {
-    if (kDebugMode) {
-      debugPrint('Firebase App Check Activation Error: $e');
+
+    /// -- Setup Error reporting (Crashlytics on supported native platforms)
+    if (!kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.macOS)) {
+      FlutterError.onError = (errorDetails) {
+        FirebaseCrashlytics.instance.recordFlutterFatalError(errorDetails);
+      };
+
+      PlatformDispatcher.instance.onError = (error, stack) {
+        FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
+        return true;
+      };
     }
-  }
-
-  /// -- Setup Error reporting (Crashlytics on supported native platforms)
-  if (!kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.android ||
-          defaultTargetPlatform == TargetPlatform.iOS ||
-          defaultTargetPlatform == TargetPlatform.macOS)) {
-    FlutterError.onError = (errorDetails) {
-      FirebaseCrashlytics.instance.recordFlutterFatalError(errorDetails);
-    };
-
-    PlatformDispatcher.instance.onError = (error, stack) {
-      FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
-      return true;
-    };
+  } else {
+    AvailSplashHelper.removeSplash();
   }
 
   /// -- Main App
-  runApp(const App());
+  runApp(App(isFirebaseReady: isFirebaseReady));
 }
 
 class App extends StatelessWidget {
-  const App({super.key});
+  const App({super.key, this.isFirebaseReady});
+
+  final bool? isFirebaseReady;
 
   @override
   Widget build(BuildContext context) {
+    final bool ready = isFirebaseReady ?? Firebase.apps.isNotEmpty;
+
+    if (!ready) {
+      return MaterialApp(
+        title: AvailTexts.appName,
+        debugShowCheckedModeBanner: false,
+        themeMode: ThemeMode.system,
+        theme: AvailAppTheme.lighttheme,
+        darkTheme: AvailAppTheme.darktheme,
+        home: const FirebaseErrorScreen(),
+      );
+    }
+
     return GetMaterialApp(
       title: AvailTexts.appName,
       debugShowCheckedModeBanner: false,
@@ -127,6 +156,41 @@ class App extends StatelessWidget {
       unknownRoute: AppRoutes.unknownRoute,
       defaultTransition: Transition.fade,
       transitionDuration: const Duration(milliseconds: 180),
+    );
+  }
+}
+
+class FirebaseErrorScreen extends StatelessWidget {
+  const FirebaseErrorScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24.0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.cloud_off_rounded, size: 64, color: Colors.redAccent),
+              const SizedBox(height: 16),
+              Text(
+                'Connection Failure',
+                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Unable to initialize cloud services. Please check your internet connection and restart the app.',
+                style: Theme.of(context).textTheme.bodyMedium,
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
