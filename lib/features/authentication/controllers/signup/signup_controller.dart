@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../../../../commons/widgets/loader/loaders.dart';
 import '../../../../commons/widgets/network/network_manager.dart';
 import '../../../../data/repositories/authentication/authentication_repository.dart';
@@ -8,6 +9,7 @@ import 'package:get/get.dart';
 
 import '../../../../routes/routes.dart';
 import '../../../../utils/constants/image_strings.dart';
+import '../../../../utils/notifications/push_notification_service.dart';
 import '../../../../utils/popups/full_screen_loader.dart';
 import '../../../shop/models/user_account_model.dart';
 import '../../screens/signup/verify_email.dart';
@@ -116,7 +118,10 @@ class SignupController extends GetxController {
 
       final userRepository = Get.put(AppUserRepository());
       await userRepository.saveUserRecord(newUser);
-      
+      if (Get.isRegistered<PushNotificationService>()) {
+        unawaited(PushNotificationService.instance.syncFCMToken());
+      }
+
       AvailFullScreenLoader.stopLoading();
       final successMsg = isBusiness
           ? 'Your Business Shipper account has been created! Please verify your email.'

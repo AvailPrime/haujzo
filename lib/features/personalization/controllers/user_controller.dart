@@ -15,6 +15,7 @@ import '../../../data/repositories/authentication/authentication_repository.dart
 import '../../shop/models/user_account_model.dart';
 import '../../../data/repositories/user/app_user_repository.dart';
 import '../../../utils/constants/colors.dart';
+import '../../../utils/notifications/push_notification_service.dart';
 import '../../../utils/popups/full_screen_loader.dart';
 import '../../../routes/routes.dart';
 import '../../authentication/screens/login/login.dart';
@@ -131,7 +132,10 @@ class UserController extends GetxController {
           
           // Save user records
           await userRepository.saveUserRecord(newUser);
-          
+          if (Get.isRegistered<PushNotificationService>()) {
+            unawaited(PushNotificationService.instance.syncFCMToken());
+          }
+
           // Update local Rx user
           user.value = newUser;
         }

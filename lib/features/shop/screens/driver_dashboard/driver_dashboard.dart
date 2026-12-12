@@ -6,6 +6,7 @@ import '../../../../utils/constants/colors.dart';
 import '../../../../utils/helpers/helper_functions.dart';
 import '../../controllers/driver/driver_dashboard_controller.dart';
 import 'package:truck_booking/features/personalization/controllers/localization_controller.dart';
+import '../../../../data/services/maps/google_maps_config_service.dart';
 import '../../../../commons/widgets/texts/section_heading.dart';
 import '../../models/booking_model.dart';
 
@@ -25,20 +26,22 @@ class DriverDashboardScreen extends StatelessWidget {
           final mapStack = Stack(
             children: [
               // Google Map
-              Obx(
-                () => GoogleMap(
-                  initialCameraPosition: CameraPosition(
-                    target: controller.currentPosition.value ??
-                        const LatLng(5.6037, -0.1870),
-                    zoom: 15,
+              GoogleMapsGate(
+                builder: (_) => Obx(
+                  () => GoogleMap(
+                    initialCameraPosition: CameraPosition(
+                      target: controller.currentPosition.value ??
+                          const LatLng(5.6037, -0.1870),
+                      zoom: 15,
+                    ),
+                    markers: controller.markers,
+                    polylines: controller.polylines,
+                    onMapCreated: controller.onMapCreated,
+                    myLocationEnabled: true,
+                    myLocationButtonEnabled: false,
+                    zoomControlsEnabled: false,
+                    padding: EdgeInsets.only(bottom: isSplit ? 24 : 200),
                   ),
-                  markers: controller.markers,
-                  polylines: controller.polylines,
-                  onMapCreated: controller.onMapCreated,
-                  myLocationEnabled: true,
-                  myLocationButtonEnabled: false,
-                  zoomControlsEnabled: false,
-                  padding: EdgeInsets.only(bottom: isSplit ? 24 : 200),
                 ),
               ),
 

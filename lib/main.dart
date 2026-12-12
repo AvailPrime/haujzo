@@ -8,6 +8,7 @@ import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 import 'commons/widgets/splash/splash_screen.dart';
 import 'bindings/general_bindings.dart';
+import 'data/services/maps/google_maps_config_service.dart';
 import 'routes/app_routes.dart';
 import 'routes/routes.dart';
 import 'utils/constants/text_strings.dart';
@@ -116,6 +117,10 @@ void main() async {
         return true;
       };
     }
+
+    /// -- Load Google Maps API key from Firestore (`app_settings/google_map_api`)
+    ///    and initialize native iOS / Web Maps SDK before any GoogleMap mounts.
+    await GoogleMapsConfigService.initialize();
   } else {
     AvailSplashHelper.removeSplash();
   }

@@ -10,6 +10,7 @@ import 'package:truck_booking/features/shop/controllers/customer/customer_home_c
 import 'package:truck_booking/utils/constants/colors.dart';
 import 'package:truck_booking/utils/constants/sizes.dart';
 import 'package:truck_booking/utils/helpers/helper_functions.dart';
+import 'package:truck_booking/data/services/maps/google_maps_config_service.dart';
 import 'package:truck_booking/navigation_menu.dart';
 import 'package:truck_booking/routes/routes.dart';
 import 'widgets/freight_booking_form.dart';
@@ -300,19 +301,21 @@ class JobDispatchScreen extends StatelessWidget {
         borderRadius: BorderRadius.circular(18),
         child: Stack(
           children: [
-            Obx(
-              () => GoogleMap(
-                initialCameraPosition: CameraPosition(
-                  target: controller.pickupLocation.value ?? const LatLng(5.6037, -0.1870),
-                  zoom: 14,
+            GoogleMapsGate(
+              builder: (_) => Obx(
+                () => GoogleMap(
+                  initialCameraPosition: CameraPosition(
+                    target: controller.pickupLocation.value ?? const LatLng(5.6037, -0.1870),
+                    zoom: 14,
+                  ),
+                  onMapCreated: controller.onMapCreated,
+                  markers: controller.markers
+                      .where((m) => !m.markerId.value.startsWith('driver_truck_'))
+                      .toSet(),
+                  polylines: controller.polylines.toSet(),
+                  zoomControlsEnabled: false,
+                  myLocationButtonEnabled: false,
                 ),
-                onMapCreated: controller.onMapCreated,
-                markers: controller.markers
-                    .where((m) => !m.markerId.value.startsWith('driver_truck_'))
-                    .toSet(),
-                polylines: controller.polylines.toSet(),
-                zoomControlsEnabled: false,
-                myLocationButtonEnabled: false,
               ),
             ),
             Positioned(

@@ -24,6 +24,7 @@ import 'package:truck_booking/commons/widgets/layouts/site_layout.dart';
 import 'widgets/animated_3d_map_pin.dart';
 import 'widgets/route_telemetry_hud.dart';
 import 'package:truck_booking/features/personalization/screens/verification/didit_verification_screen.dart';
+import 'package:truck_booking/data/services/maps/google_maps_config_service.dart';
 import 'package:truck_booking/routes/routes.dart';
 import 'package:truck_booking/navigation_menu.dart';
 
@@ -48,26 +49,28 @@ class CustomerHomeScreen extends StatelessWidget {
         body: Stack(
         children: [
           // 1. Full Screen Interactive Map
-          Obx(
-            () => GoogleMap(
-              initialCameraPosition: CameraPosition(
-                target: controller.currentPosition.value ?? const LatLng(5.6037, -0.1870),
-                zoom: 15,
+          GoogleMapsGate(
+            builder: (_) => Obx(
+              () => GoogleMap(
+                initialCameraPosition: CameraPosition(
+                  target: controller.currentPosition.value ?? const LatLng(5.6037, -0.1870),
+                  zoom: 15,
+                ),
+                onMapCreated: controller.onHomeMapCreated,
+                myLocationEnabled: controller.hasLocationPermission.value,
+                myLocationButtonEnabled: false,
+                zoomControlsEnabled: false,
+                mapType: controller.mapType.value,
+                trafficEnabled: controller.isTrafficEnabled.value,
+                markers: controller.isSelectingOnMap.value ? <Marker>{}.toSet() : controller.markers.toSet(),
+                polylines: controller.isSelectingOnMap.value ? <Polyline>{}.toSet() : controller.polylines.toSet(),
+                padding: EdgeInsets.only(bottom: controller.isSelectingOnMap.value ? 120 : 130),
+                onCameraMove: (position) {
+                  if (controller.isSelectingOnMap.value) {
+                    controller.updatePinnedAddress(position.target);
+                  }
+                },
               ),
-              onMapCreated: controller.onHomeMapCreated,
-              myLocationEnabled: controller.hasLocationPermission.value,
-              myLocationButtonEnabled: false,
-              zoomControlsEnabled: false,
-              mapType: controller.mapType.value,
-              trafficEnabled: controller.isTrafficEnabled.value,
-              markers: controller.isSelectingOnMap.value ? <Marker>{}.toSet() : controller.markers.toSet(),
-              polylines: controller.isSelectingOnMap.value ? <Polyline>{}.toSet() : controller.polylines.toSet(),
-              padding: EdgeInsets.only(bottom: controller.isSelectingOnMap.value ? 120 : 130),
-              onCameraMove: (position) {
-                if (controller.isSelectingOnMap.value) {
-                  controller.updatePinnedAddress(position.target);
-                }
-              },
             ),
           ),
 

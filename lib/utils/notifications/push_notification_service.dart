@@ -133,10 +133,14 @@ class PushNotificationService extends GetxController {
   Future<void> _saveTokenToFirestore(String token) async {
     final user = AuthenticationRepository.instance.authUser;
     if (user != null) {
-      await _db.collection('Users').doc(user.uid).set({
-        'fcmToken': token,
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      final userRef = _db.collection('Users').doc(user.uid);
+      final snap = await userRef.get();
+      if (snap.exists) {
+        await userRef.update({
+          'fcmToken': token,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
     }
   }
 

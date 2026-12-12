@@ -17,6 +17,7 @@ import '../../../../commons/widgets/loader/loaders.dart';
 import '../../../../commons/widgets/images/driver_profile_avatar.dart';
 import '../../../../data/repositories/bookings/booking_repository.dart';
 import '../../../../data/repositories/support/support_config_repository.dart';
+import '../../../../data/services/maps/google_maps_config_service.dart';
 import '../../../../utils/constants/colors.dart';
 import '../../../../utils/constants/sizes.dart';
 import '../../../../utils/constants/image_strings.dart';
@@ -875,27 +876,29 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
             final mapStack = Stack(
               children: [
                 // 1. FULL-SCREEN DYNAMIC INTERACTIVE MAP
-                GoogleMap(
-                  initialCameraPosition: CameraPosition(
-                    target: initialTarget,
-                    zoom: 13,
+                GoogleMapsGate(
+                  builder: (_) => GoogleMap(
+                    initialCameraPosition: CameraPosition(
+                      target: initialTarget,
+                      zoom: 13,
+                    ),
+                    markers: _markers,
+                    polylines: _polylines,
+                    mapType: _mapType,
+                    trafficEnabled: _isTrafficEnabled,
+                    zoomControlsEnabled: false,
+                    scrollGesturesEnabled: true,
+                    rotateGesturesEnabled: true,
+                    tiltGesturesEnabled: true,
+                    myLocationEnabled: false,
+                    myLocationButtonEnabled: false,
+                    padding: EdgeInsets.only(bottom: isSplit ? 24 : 220),
+                    onMapCreated: (controller) {
+                      _mapController = controller;
+                      AvailMapStyles.applyThemeStyle(controller, darkMode);
+                      _loadRoute();
+                    },
                   ),
-                  markers: _markers,
-                  polylines: _polylines,
-                  mapType: _mapType,
-                  trafficEnabled: _isTrafficEnabled,
-                  zoomControlsEnabled: false,
-                  scrollGesturesEnabled: true,
-                  rotateGesturesEnabled: true,
-                  tiltGesturesEnabled: true,
-                  myLocationEnabled: false,
-                  myLocationButtonEnabled: false,
-                  padding: EdgeInsets.only(bottom: isSplit ? 24 : 220),
-                  onMapCreated: (controller) {
-                    _mapController = controller;
-                    AvailMapStyles.applyThemeStyle(controller, darkMode);
-                    _loadRoute();
-                  },
                 ),
 
             // 2. TOP FLOATING APP BAR OVERLAY (Mobile only; wide view uses top ShipperHeader)

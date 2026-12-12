@@ -1,7 +1,13 @@
+import '../../data/services/maps/google_maps_config_service.dart';
+
 /// Lists of constants used in APIs
 class APIConstants {
   static const String availsecretAPIKey = "cwt_live_b2da6ds3df3e785v8ddc59198f7615ba";
-  static const String googleMapsAPIKey = "AIzaSyCVSLhxgrwxBICeF_xY-4WCpFVGKjkkWaU";
+
+  /// Dynamically loaded from Firestore (`app_settings/google_map_api`, field `key`)
+  /// via [GoogleMapsConfigService] — never hardcoded in source code.
+  static String get googleMapsAPIKey => GoogleMapsConfigService.instance.apiKey;
+
   static const String exchangeRateAPIKey = "a0924fba368cc2e80dc4d25f";
   
   // Pricing Constants

@@ -8,6 +8,7 @@ import 'package:truck_booking/features/shop/screens/customer_home/widgets/animat
 import 'package:truck_booking/features/shop/screens/customer_home/place_search_screen.dart';
 import 'package:truck_booking/utils/constants/colors.dart';
 import 'package:truck_booking/utils/helpers/helper_functions.dart';
+import 'package:truck_booking/data/services/maps/google_maps_config_service.dart';
 import 'package:truck_booking/utils/constants/map_styles.dart';
 
 class MapSelectionScreen extends StatefulWidget {
@@ -92,41 +93,43 @@ class _MapSelectionScreenState extends State<MapSelectionScreen> {
         body: Stack(
           children: [
             // 1. Google Map
-            Obx(
-              () => GoogleMap(
-                initialCameraPosition: CameraPosition(
-                  target: widget.initialLocation ??
-                      controller.pinnedLocation.value ??
-                      controller.currentPosition.value ??
-                      const LatLng(5.6037, -0.1870),
-                  zoom: 17,
+            GoogleMapsGate(
+              builder: (_) => Obx(
+                () => GoogleMap(
+                  initialCameraPosition: CameraPosition(
+                    target: widget.initialLocation ??
+                        controller.pinnedLocation.value ??
+                        controller.currentPosition.value ??
+                        const LatLng(5.6037, -0.1870),
+                    zoom: 17,
+                  ),
+                  onMapCreated: (mapCtrl) {
+                    controller.mapController = mapCtrl;
+                    AvailMapStyles.applyThemeStyle(mapCtrl, darkMode);
+                    final target = widget.initialLocation ?? controller.pinnedLocation.value;
+                    if (target != null) {
+                      mapCtrl.animateCamera(CameraUpdate.newLatLngZoom(target, 17));
+                    }
+                  },
+                  markers: widget.locationType == 'pickup' ? _buildSuggestedSpotMarkers(controller) : const {},
+                  myLocationEnabled: true,
+                  myLocationButtonEnabled: false,
+                  zoomControlsEnabled: false,
+                  mapType: controller.mapType.value,
+                  trafficEnabled: controller.isTrafficEnabled.value,
+                  padding: EdgeInsets.only(bottom: widget.locationType == 'pickup' ? 320 : 230),
+                  onCameraMove: (position) {
+                    controller.pinnedLocation.value = position.target;
+                  },
+                  onCameraIdle: () {
+                    if (controller.pinnedLocation.value != null &&
+                        (controller.pinnedAddress.value.isEmpty ||
+                            controller.pinnedAddress.value == 'Locating address...' ||
+                            controller.pinnedAddress.value == 'Where to?')) {
+                      controller.updatePinnedAddress(controller.pinnedLocation.value!);
+                    }
+                  },
                 ),
-                onMapCreated: (mapCtrl) {
-                  controller.mapController = mapCtrl;
-                  AvailMapStyles.applyThemeStyle(mapCtrl, darkMode);
-                  final target = widget.initialLocation ?? controller.pinnedLocation.value;
-                  if (target != null) {
-                    mapCtrl.animateCamera(CameraUpdate.newLatLngZoom(target, 17));
-                  }
-                },
-                markers: widget.locationType == 'pickup' ? _buildSuggestedSpotMarkers(controller) : const {},
-                myLocationEnabled: true,
-                myLocationButtonEnabled: false,
-                zoomControlsEnabled: false,
-                mapType: controller.mapType.value,
-                trafficEnabled: controller.isTrafficEnabled.value,
-                padding: EdgeInsets.only(bottom: widget.locationType == 'pickup' ? 320 : 230),
-                onCameraMove: (position) {
-                  controller.pinnedLocation.value = position.target;
-                },
-                onCameraIdle: () {
-                  if (controller.pinnedLocation.value != null &&
-                      (controller.pinnedAddress.value.isEmpty ||
-                          controller.pinnedAddress.value == 'Locating address...' ||
-                          controller.pinnedAddress.value == 'Where to?')) {
-                    controller.updatePinnedAddress(controller.pinnedLocation.value!);
-                  }
-                },
               ),
             ),
 
