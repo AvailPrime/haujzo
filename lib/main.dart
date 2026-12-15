@@ -120,7 +120,13 @@ void main() async {
 
     /// -- Load Google Maps API key from Firestore (`app_settings/google_map_api`)
     ///    and initialize native iOS / Web Maps SDK before any GoogleMap mounts.
-    await GoogleMapsConfigService.initialize();
+    try {
+      await GoogleMapsConfigService.initialize();
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('GoogleMapsConfigService startup error: $e');
+      }
+    }
   } else {
     AvailSplashHelper.removeSplash();
   }
