@@ -4,9 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
-import 'package:google_sign_in/google_sign_in.dart' as g_auth;
 import '../../../commons/widgets/loader/loaders.dart';
-import '../../../commons/widgets/splash/splash_screen.dart';
 
 import '../../../features/personalization/controllers/address_controller.dart';
 import '../../../features/personalization/controllers/user_controller.dart';
@@ -82,20 +80,12 @@ class AuthenticationRepository extends GetxController {
   final deviceStorage = GetStorage();
   final _auth = FirebaseAuth.instance;
   final _db = FirebaseFirestore.instance;
-  final g_auth.GoogleSignIn _googleSignIn = g_auth.GoogleSignIn(
-    clientId: kIsWeb
-        ? '674897217546-29ovlhe4snqhllt8t8qccgh6e6clfpbn.apps.googleusercontent.com'
-        : null,
-    serverClientId: kIsWeb
-        ? null
-        : '674897217546-29ovlhe4snqhllt8t8qccgh6e6clfpbn.apps.googleusercontent.com',
-  );
 
   User? get authUser => _auth.currentUser;
 
   @override
   void onReady() {
-    AvailSplashHelper.removeSplash();
+    super.onReady();
     screenRedirect();
   }
 
@@ -219,9 +209,6 @@ class AuthenticationRepository extends GetxController {
   }
 
   Future<void> _forceUnauthorizedSignOut(String reason) async {
-    try {
-      await _googleSignIn.signOut();
-    } catch (_) {}
     try {
       if (_auth.currentUser != null) {
         await _auth.signOut();
@@ -385,49 +372,6 @@ class AuthenticationRepository extends GetxController {
     }
   }
 
-  Future<UserCredential?> signInWithGoogle() async {
-    try {
-      final g_auth.GoogleSignInAccount? googleUser = await _googleSignIn.signIn();
-      if (googleUser == null) return null;
-
-      final g_auth.GoogleSignInAuthentication googleAuth = await googleUser.authentication;
-      final credential = GoogleAuthProvider.credential(
-        accessToken: googleAuth.accessToken,
-        idToken: googleAuth.idToken,
-      );
-
-      final userCredential = await _auth.signInWithCredential(credential);
-      final signedInUser = userCredential.user;
-      if (signedInUser != null) {
-        try {
-          await validateShipperAccountAccess(
-            signedInUser,
-            allowOfflineBypass: false,
-            allowNewGoogleUser: true,
-          );
-        } catch (_) {
-          try {
-            await _googleSignIn.signOut();
-          } catch (_) {}
-          try {
-            await _auth.signOut();
-          } catch (_) {}
-          rethrow;
-        }
-      }
-      return userCredential;
-    } on ShipperAuthFailureException {
-      rethrow;
-    } on FirebaseAuthException catch (e) {
-      throw ShipperAuthFailureException(
-        e.code.toLowerCase(),
-        AvailFirebaseAuthException(e.code).message,
-      );
-    } catch (e) {
-      throw 'Unable to complete Google Sign-In right now. Please try again.';
-    }
-  }
-
   Future<void> reAuthenticateWithEmailAndPassword(String email, String password) async {
     try {
       AuthCredential credential = EmailAuthProvider.credential(email: email, password: password);
@@ -484,10 +428,6 @@ class AuthenticationRepository extends GetxController {
       // 3. Permanently delete Firebase Auth credentials
       await currentUser.delete();
 
-      try {
-        await _googleSignIn.signOut();
-      } catch (_) {}
-
       if (Get.isRegistered<UserController>()) {
         UserController.instance.clearUserSession();
       }
@@ -520,12 +460,6 @@ class AuthenticationRepository extends GetxController {
 
   Future<void> logout() async {
     try {
-      try {
-        await _googleSignIn.signOut();
-      } catch (e) {
-        debugPrint('GoogleSignIn signOut skipped: $e');
-      }
-
       await _auth.signOut();
 
       if (Get.isRegistered<UserController>()) {

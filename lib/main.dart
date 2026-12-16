@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
-import 'commons/widgets/splash/splash_screen.dart';
 import 'bindings/general_bindings.dart';
 import 'data/services/maps/google_maps_config_service.dart';
 import 'routes/app_routes.dart';
@@ -21,7 +20,7 @@ void main() async {
   configureUrlStrategy();
 
   /// -- Widgets Binding
-  final WidgetsBinding widgetsBinding = WidgetsFlutterBinding.ensureInitialized();
+  WidgetsFlutterBinding.ensureInitialized();
 
   /// -- Enable Web Semantics so search crawlers & screen readers can read rendered page content
   if (kIsWeb) {
@@ -30,9 +29,6 @@ void main() async {
 
   /// -- GetX Local Storage
   await GetStorage.init();
-
-  /// -- Await Native Splash
-  AvailSplashHelper.preserveSplash(widgetsBinding: widgetsBinding);
 
   /// -- Initialize Firebase
   bool isFirebaseReady = Firebase.apps.isNotEmpty;
@@ -127,8 +123,6 @@ void main() async {
         debugPrint('GoogleMapsConfigService startup error: $e');
       }
     }
-  } else {
-    AvailSplashHelper.removeSplash();
   }
 
   /// -- Main App
@@ -162,7 +156,7 @@ class App extends StatelessWidget {
       theme: AvailAppTheme.lighttheme,
       darkTheme: AvailAppTheme.darktheme,
       initialBinding: GeneralBindings(),
-      initialRoute: AvailRoutes.navigationMenu,
+      initialRoute: kIsWeb ? AvailRoutes.navigationMenu : AvailRoutes.splash,
       getPages: AppRoutes.pages,
       unknownRoute: AppRoutes.unknownRoute,
       defaultTransition: Transition.fade,

@@ -2,7 +2,7 @@ name: truck_booking
 description: "A Truck Booking and Freight Logistics Flutter App."
 publish_to: 'none'
 
-version: 1.0.7+12
+version: 1.0.8+13
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
@@ -17,17 +17,14 @@ dependencies:
   get: ^4.6.6
   get_storage: ^2.1.1
 
-  # Firebase Suite (4.x BoM -> firebase-ios-sdk 12.x, compatible with google_sign_in 6.3.0 & SPM, no SafetyNet)
-  firebase_core: ^4.15.2
-  firebase_auth: ^6.7.1
-  cloud_firestore: ^6.10.2
-  firebase_database: ^12.6.1
-  firebase_storage: ^13.6.1
-  cloud_functions: ^6.5.1
-  firebase_messaging: ^16.7.1
-
-  # Authentication & Social
-  google_sign_in: 6.3.0
+  # Firebase Suite (5.x BoM -> firebase-ios-sdk 13.x, matching approved Haujzo Pro Drivers iOS stack)
+  firebase_core: ^5.1.0
+  firebase_auth: ^7.0.1
+  cloud_firestore: ^7.1.0
+  firebase_database: ^13.0.1
+  firebase_storage: ^14.0.1
+  cloud_functions: ^7.0.1
+  firebase_messaging: ^17.0.1
 
   # UI Components & Icons
   cupertino_icons: ^1.0.8
@@ -44,15 +41,13 @@ dependencies:
   http: ^1.2.1
   intl: ^0.19.0
   url_launcher: ^6.2.5
-  path_provider: ^2.1.3
+  path_provider: ^2.1.5
   permission_handler: ^11.3.1
   connectivity_plus: ^6.0.3
-  app_links: ^6.0.1
   share_plus: ^10.1.3
-  image_picker: ^1.1.1
+  image_picker: ^1.1.2
   file_picker: ^8.0.7
 
-  flutter_native_splash: ^2.4.0
   flutter_local_notifications: ^17.1.2
   logger: ^2.4.0
 
@@ -69,34 +64,16 @@ dependencies:
   webview_flutter: ^4.7.0
   webview_flutter_android: ^3.16.1
   webview_flutter_wkwebview: ^3.15.0
-  audioplayers: ^6.6.0
+  audioplayers: ^6.7.1
   record: ^6.2.1
-  firebase_app_check: ^0.4.9
-  firebase_crashlytics: ^5.4.1
+  firebase_app_check: ^0.5.1
+  firebase_crashlytics: ^6.0.1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
   flutter_launcher_icons: ^0.13.1
-
-# Native Splash Screen Configuration
-flutter_native_splash:
-  color: "#FFFFFF"
-  color_dark: "#FFFFFF"
-  image: assets/logos/splash_icon.png
-  image_dark: assets/logos/splash_icon.png
-  fullscreen: false
-  android_gravity: center
-  ios_content_mode: center
-  android_12:
-    color: "#FFFFFF"
-    color_dark: "#FFFFFF"
-    image: assets/logos/splash_icon.png
-    image_dark: assets/logos/splash_icon.png
-  android: true
-  ios: true
-  web: false
 
 # App Launcher Icons Configuration
 flutter_launcher_icons:

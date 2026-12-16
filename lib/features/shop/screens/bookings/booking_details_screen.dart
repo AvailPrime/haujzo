@@ -771,10 +771,14 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                 foregroundColor: Colors.white,
               ),
               onPressed: () {
+                final box = context.findRenderObject() as RenderBox?;
+                final origin = box != null
+                    ? box.localToGlobal(Offset.zero) & box.size
+                    : const Rect.fromLTWH(0, 0, 100, 100);
                 if (isNetwork) {
-                  Share.share(pathOrUrl, subject: name);
+                  Share.share(pathOrUrl, subject: name, sharePositionOrigin: origin);
                 } else if (File(pathOrUrl).existsSync()) {
-                  Share.shareXFiles([XFile(pathOrUrl)], text: name);
+                  Share.shareXFiles([XFile(pathOrUrl)], text: name, sharePositionOrigin: origin);
                 }
               },
             ),

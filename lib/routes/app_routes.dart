@@ -32,9 +32,11 @@ import '../features/shop/screens/driver_dashboard/driver_dashboard.dart';
 import '../features/shop/screens/driver_dashboard/driver_navigation_menu.dart';
 import '../navigation_menu.dart';
 import '../commons/widgets/network/no_network_screen.dart';
+import '../commons/widgets/splash/splash_screen.dart';
 
 class AppRoutes {
   static List<GetPage> get pages => [
+    GetPage(name: AvailRoutes.splash, page: () => const AvailSplashScreen()),
     GetPage(name: AvailRoutes.navigationMenu, page: () => const NavigationMenu(initialIndex: 0)),
     GetPage(name: AvailRoutes.home, page: () => const NavigationMenu(initialIndex: 0)),
     GetPage(

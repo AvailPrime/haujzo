@@ -237,16 +237,7 @@ class UserController extends GetxController {
       // First re-authenticate user
       final auth = AuthenticationRepository.instance;
       final providers = auth.authUser?.providerData.map((e) => e.providerId).toList() ?? [];
-      if (providers.contains('google.com')) {
-        final credential = await auth.signInWithGoogle();
-        if (credential == null) {
-          AvailFullScreenLoader.stopLoading();
-          return;
-        }
-        await auth.deleteAccount();
-        AvailFullScreenLoader.stopLoading();
-        Get.offAllNamed(AvailRoutes.signIn);
-      } else if (providers.contains('password')) {
+      if (providers.contains('password')) {
         verifyEmail.text = auth.authUser?.email ?? user.value.email;
         verifyPassword.clear();
         AvailFullScreenLoader.stopLoading();

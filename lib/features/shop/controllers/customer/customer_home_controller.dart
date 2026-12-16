@@ -436,13 +436,13 @@ class CustomerHomeController extends GetxController with WidgetsBindingObserver 
     });
     _loadCustomMarkers();
     loadCustomMarkerIcons();
-    _listenToPricingConfig();
-    _determinePosition();
 
-    // Bind authenticated real-time streams to Firebase Auth state so streams
-    // never die permanently with PERMISSION_DENIED when initialized before login.
+    // Bind authenticated real-time streams and location prompts to Firebase Auth
+    // state so unauthenticated cold launches never trigger premature iOS permission
+    // popups on the login screen or PERMISSION_DENIED Firestore stream errors.
     _authStateSubscription = FirebaseAuth.instance.authStateChanges().listen((user) {
       if (user != null) {
+        _listenToPricingConfig();
         _listenToGlobalStats();
         _listenToOnlineDrivers();
         _determinePosition(
@@ -456,6 +456,8 @@ class CustomerHomeController extends GetxController with WidgetsBindingObserver 
         _nearbyDriversSubscription = null;
         _globalStatsSubscription?.cancel();
         _globalStatsSubscription = null;
+        _pricingConfigSubscription?.cancel();
+        _pricingConfigSubscription = null;
         availableDrivers.clear();
         driverLastPositions.clear();
         driverRotations.clear();
@@ -464,12 +466,17 @@ class CustomerHomeController extends GetxController with WidgetsBindingObserver 
     });
 
     if (FirebaseAuth.instance.currentUser != null) {
+      _listenToPricingConfig();
       _listenToGlobalStats();
       _listenToOnlineDrivers();
+      _determinePosition();
     }
   }
 
   void _listenToPricingConfig() {
+    _pricingConfigSubscription?.cancel();
+    _pricingConfigSubscription = null;
+    if (FirebaseAuth.instance.currentUser == null) return;
     try {
       _pricingConfigSubscription = FirebaseFirestore.instance
           .collection('app_settings')
@@ -2354,6 +2361,7 @@ Haujzo Logistics & Freight Dispatch
     Share.share(
       message.trim(),
       subject: 'Haujzo Freight Manifest #$displayId',
+      sharePositionOrigin: const Rect.fromLTWH(0, 0, 100, 100),
     );
   }
 

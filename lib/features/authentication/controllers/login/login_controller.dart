@@ -103,46 +103,4 @@ class LoginController extends GetxController {
       _showLoginError(e);
     }
   }
-
-  /// Google Authentication SignIn with strict Shipper role verification
-  Future<void> googleSignIn() async {
-    try {
-      // Start Loading
-      AvailFullScreenLoader.openLoadingDialog(
-        'Logging you in...',
-        AvailImages.loadingAnimation,
-      );
-
-      // Check internet connectivity
-      final isConnected = await NetworkManager.instance.isConnected();
-      if (!isConnected) {
-        AvailFullScreenLoader.stopLoading();
-        return;
-      }
-
-      // Google Authentication (blocks Driver/Admin accounts before saving any record)
-      final userCredentials = await AuthenticationRepository.instance.signInWithGoogle();
-
-      if (userCredentials == null) {
-        AvailFullScreenLoader.stopLoading();
-        return;
-      }
-
-      // Save user records (creates shipper profile only if new user)
-      await userController.saveUserRecord(userCredentials);
-
-      // Trigger Data Migration
-      await AuthenticationRepository.instance.onLoginSuccess();
-
-      // Remove loader
-      AvailFullScreenLoader.stopLoading();
-
-      // Redirect User
-      await AuthenticationRepository.instance.screenRedirect();
-    } catch (e) {
-      // Remove loader
-      AvailFullScreenLoader.stopLoading();
-      _showLoginError(e);
-    }
-  }
 }

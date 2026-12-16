@@ -80,11 +80,7 @@
 		<string>Haujzo saves waybill receipts and cargo photos to your photo library when requested.</string>
 		<key>NSMicrophoneUsageDescription</key>
 		<string>Haujzo requires microphone access to record voice notes in trip chat and support identity verification.</string>
-		<!-- Google Login & Deep Link Config -->
-		<key>GIDClientID</key>
-		<string>674897217546-fdl9mkamip78g9mh159q0l2nqe6puaj6.apps.googleusercontent.com</string>
-		<key>GIDServerClientID</key>
-		<string>674897217546-29ovlhe4snqhllt8t8qccgh6e6clfpbn.apps.googleusercontent.com</string>
+		<!-- Deep Link Config -->
 		<key>CFBundleURLTypes</key>
 		<array>
 			<dict>
@@ -92,8 +88,6 @@
 				<string>Editor</string>
 				<key>CFBundleURLSchemes</key>
 				<array>
-					<string>com.googleusercontent.apps.674897217546-fdl9mkamip78g9mh159q0l2nqe6puaj6</string>
-					<string>com.googleusercontent.apps.674897217546-3k2umjb8o5hb384lblvcrgq932lbiir6</string>
 					<string>haujzo</string>
 				</array>
 			</dict>

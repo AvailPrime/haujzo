@@ -37,10 +37,12 @@ class PushNotificationService extends GetxController {
     super.onInit();
     initialize();
 
-    // Listen to Auth State changes to bind FCM token and real-time listeners
-    _authSubscription = FirebaseAuth.instance.authStateChanges().listen((user) {
+    // Listen to Auth State changes to request push permission & bind FCM token
+    // only after sign-in (avoids colliding iOS permission popups on login screen).
+    _authSubscription = FirebaseAuth.instance.authStateChanges().listen((user) async {
       if (user != null) {
-        syncFCMToken();
+        await requestPermission();
+        await syncFCMToken();
         listenToUserBookingsForNotifications(user.uid);
         listenToIncomingChatNotifications(user.uid);
       } else {
@@ -63,11 +65,13 @@ class PushNotificationService extends GetxController {
 
   Future<void> initialize() async {
     try {
-      await requestPermission();
       if (!kIsWeb) {
         await _initializeLocalNotifications();
       }
-      await syncFCMToken();
+      if (FirebaseAuth.instance.currentUser != null) {
+        await requestPermission();
+        await syncFCMToken();
+      }
 
       if (kIsWeb) return;
 
@@ -151,9 +155,9 @@ class PushNotificationService extends GetxController {
 
     const DarwinInitializationSettings initializationSettingsIOS =
         DarwinInitializationSettings(
-      requestAlertPermission: true,
-      requestBadgePermission: true,
-      requestSoundPermission: true,
+      requestAlertPermission: false,
+      requestBadgePermission: false,
+      requestSoundPermission: false,
     );
 
     const InitializationSettings initializationSettings = InitializationSettings(

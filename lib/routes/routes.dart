@@ -1,4 +1,5 @@
 class AvailRoutes {
+  static const splash = '/splash';
   static const navigationMenu = '/';
   static const home = '/home';
   static const settings = '/settings';

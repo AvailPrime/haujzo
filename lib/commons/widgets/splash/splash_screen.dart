@@ -1,25 +1,13 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_native_splash/flutter_native_splash.dart';
 import '../../../utils/constants/colors.dart';
 import '../../../utils/constants/sizes.dart';
 import '../images/app_logo.dart';
 
-/// Reusable helper for managing native splash screen lifecycle
+/// Reusable helper for splash screen lifecycle (uses native LaunchScreen +
+/// lightweight Flutter AvailSplashScreen without deferFirstFrame deadlocks on iOS UIScene).
 class AvailSplashHelper {
-  /// Preserves the native OS splash screen until initialization finishes
-  static void preserveSplash({required WidgetsBinding widgetsBinding}) {
-    if (!kIsWeb) {
-      FlutterNativeSplash.preserve(widgetsBinding: widgetsBinding);
-    }
-  }
-
-  /// Removes the native OS splash screen once the initial Flutter screen is ready
-  static void removeSplash() {
-    if (!kIsWeb) {
-      FlutterNativeSplash.remove();
-    }
-  }
+  static void preserveSplash({required WidgetsBinding widgetsBinding}) {}
+  static void removeSplash() {}
 }
 
 /// Reusable In-App Splash Screen Widget
