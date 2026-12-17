@@ -57,10 +57,11 @@ class AvailAppbar extends StatelessWidget implements PreferredSizeWidget {
     void handleBack() {
       if (leadingOnPressed != null) {
         leadingOnPressed!();
-      } else if (hasSubScreen) {
-        NavigationController.instance.closeSubScreen();
-      } else if (canPop) {
+      } else if (Navigator.of(context).canPop()) {
         Navigator.of(context).pop();
+      } else if (Get.isRegistered<NavigationController>() &&
+          NavigationController.instance.subScreen.value != null) {
+        NavigationController.instance.closeSubScreen();
       } else if (isSubTab) {
         NavigationController.instance.selectedIndex.value = 6;
       }

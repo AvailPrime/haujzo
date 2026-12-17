@@ -219,6 +219,13 @@ class _DiditWebViewScreenState extends State<DiditWebViewScreen> {
         title: Text(widget.title),
         showBackArrow: true,
         showBackgroundColor: true,
+        leadingOnPressed: () {
+          if (Navigator.of(context).canPop()) {
+            Navigator.of(context).pop();
+          } else {
+            Get.back();
+          }
+        },
       ),
       body: SafeArea(
         top: false,
